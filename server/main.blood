@@ -4,76 +4,143 @@ namespace proxy
 
 pub const NAME: str = "blood_proxy"
 pub const VERSION: str = "0.1.0"
-priv const ABOUT: str = "Keep short notes"
+priv const ABOUT: str = "The web entrance of a Hero: gives names to services, and lets visitors in"
 
 priv const OWN: str = "
-  list                 the notes
-  add TEXT             a new note
-  pin SID              pin a note
-  delete SID           throw a note away
+  doors                       the names, and where each goes
+  open NAME SERVICE           a door to a service that answers pages itself (the domain http)
+  folder NAME DIR             a door to the files of a folder
+  close SID                   take a door away
+  listeners                   where visitors come in; * is open
+  listen ADDRESS              open one, such as [::]:8080, now and at each start
+  unlisten SID                take one away
+  services                    what can be behind a door
+  check                       what does not work
 "
 
 /// `COMMIT` is in `stamp.blood`, which `make` writes.
 priv fn about(carried: rpcbin.Carried) -> command_line.About { command_line.About { name: NAME, version: VERSION, line: ABOUT, commit: COMMIT, own: OWN, carried: carried.clone() } }
 
-/// What runs for each call. A call that writes is one transaction: all of it, or nothing.
-priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler needs { sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+/// What shows the insides and changes nothing. Every change is for an admin too.
+priv const FOR_ADMINS: [str; 4] = ["publishable_list", "diag_port_check", "settings_get", "settings_list"]
+
+/// Not every method says who may call it, so here is one place that does.
+pub fn is_for_admins(m: rpcbin.Method) -> bool {
+    let at = m.full.len()
+    while at > 0 && m.full.byte(at - 1) != 46 { at -= 1 }
+    let name = m.full[at..m.full.len()].clone()
+    !m.reads || is_one_of(FOR_ADMINS, name) || name.starts_with("setting_")
+}
+
+/// What runs for each call. A call that writes is one transaction: all of it, or nothing. Then the loop hears of it.
+priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler
+    needs { Keeper, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+{
     fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
-        if methods[index].reads { return answer(index, who, params)? }
-        try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { answer(index, who, params)? } }? } catch {
+        if is_for_admins(methods[index]) { who.require_admin()? }
+        if methods[index].reads { return dispatch(index, who, params)? }
+        let out = try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { dispatch(index, who, params)? } }? } catch {
             rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
             rpcbin.Malformed { what } => fail rpcbin.Malformed { what },
             e => fail store.broken(e),
         }
+        refresh()?
+        out
     }
     fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } { rpcbin.no_stream()? }
 }
 
-/// Every domain with the layer that does its work: `Rows.Stored` is made by `oschema`, `Api.Live` is ours.
-/// `std.sys.Fs` and `std.sys.Stdio` are for `export`, `seed`, `apply` and `plan`: they read and write a folder.
-priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed } {
+/// The one domain, with the layers that do its work: `Rows.Stored` is made by `oschema`, `Api.Live` is ours.
+priv fn dispatch(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8>
+    needs { Keeper, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed }
+{
     provide { rpcbin.Caller.Is(who) } {
         provide { proxy.proxy.ProxyRows.Stored, proxy.proxy.ProxyApi.Live } { rpc_dispatch(index, who, params)? }
     }
 }
 
-priv fn listen(server: rpcbin.Server, watch: std.sys.SignalWatcher) -> u8
-    needs { sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+/// The listeners that open by themselves. One that cannot is no reason not to start: its status says it.
+priv fn open_all() needs { Keeper, Floor, sql.Db, store.Place, std.sys.Net, std.sys.Stdio } fails { rpcbin.Fault } {
+    for l in store.all<proxy.proxy.Listener>()? {
+        if !l.enabled || !l.auto_start { continue }
+        try { open_listener(l)?; std.sys.Stdio.eprintln("listens on ${l.address}") } catch { Wrong { why } => std.sys.Stdio.eprintln(why) }
+    }
+}
+
+priv fn answer_calls(server: rpcbin.Server, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
+    needs { Keeper, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
-    let bus = rpcbin.Bus.new()
-    defer rpcbin.Bus.close(move bus)
     provide { App(server.methods) } { rpcbin.serve_until_told(server, bus, watch) }
 }
 
-/// The server, with the task that brings its rows to the disk.
-priv fn run(server: rpcbin.Server) -> u8
-    needs { sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
-    fails { std.sys.IoError }
+/// The tasks: the workers, the two loops, and the one that brings rows to the disk. They end with the server.
+priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, waiting: std.sync.Channel<Talk>, busy: view std.sync.Atomic<u64>, talking: view std.sync.Atomic<u64>, over: view std.sync.Atomic<bool>, said: view std.sync.Atomic<u64>, kept: view std.sync.Mutex<Holding>, sessions: view std.sync.Mutex<Map<str, Kept>>, for_relay: Bell, for_talk: Bell, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
+    needs { Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    fails { rpcbin.Fault }
 {
-    let watch = rpcbin.stop_signals()?
-    let code: u8 = scope {
-        let disk = fork { store.keep_on_disk() }
-        let code = listen(server, watch)
-        std.tasks.Task.cancel(move disk)
-        code
+    provide { Floor.On(orders, jobs, busy, WORKERS, for_relay.ring, over, said), Talks.On(waiting, talking, for_talk.ring), Behind.On(sockets, sessions), Keeper.On(sockets, openrpc, kept) } {
+        let first = world_now()?
+        scope {
+            let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for _ in 0..WORKERS { tasks.push_linear(fork { work() }) }
+            tasks.push_linear(fork { store.keep_on_disk() })
+            tasks.push_linear(fork { talk(for_talk.ear) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("the task of the WebSockets ended: $kind") } })
+            tasks.push_linear(fork { relay(first, for_relay.ear) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("the loop ended: $kind") } })
+            open_all() catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln(text) }
+            let code: u8 = answer_calls(server, bus, watch)
+            Floor.finish()
+            for t in move tasks { std.tasks.Task.cancel(move t) }
+            code
+        }
     }
-    std.sys.Signals.close(move watch) ?? ()
-    code
+}
+
+/// Makes what the tasks share, and takes it down again.
+priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str) -> u8
+    needs { Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    fails { std.sys.IoError, rpcbin.Fault }
+{
+    // Before the first task: a thread that is there already would not hold the signal back.
+    let watch = rpcbin.stop_signals()?
+    defer { std.sys.Signals.close(move watch) ?? () }
+    let for_relay = Bell.new()?
+    defer for_relay.close()
+    let for_talk = Bell.new()?
+    defer for_talk.close()
+    let orders = std.sync.Channel.unbounded<Order>()
+    defer std.sync.Channel.release(move orders)
+    let jobs = std.sync.Channel.unbounded<Work>()
+    defer std.sync.Channel.release(move jobs)
+    let waiting = std.sync.Channel.unbounded<Talk>()
+    defer std.sync.Channel.release(move waiting)
+    let (busy, talking) = (std.sync.Atomic.new(0u64), std.sync.Atomic.new(0u64))
+    let over = std.sync.Atomic.new(false)
+    let said: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let kept = std.sync.Mutex.new(Holding.new())
+    defer { let _ = std.sync.Mutex.into_inner(move kept) }
+    let sessions = no_sessions()
+    defer { let _ = std.sync.Mutex.into_inner(move sessions) }
+    let bus = rpcbin.Bus.new()
+    defer rpcbin.Bus.close(move bus)
+    run(server, sockets, openrpc, orders, jobs, waiting, busy, talking, over, said, kept, sessions, for_relay, for_talk, bus, watch)?
 }
 
 /// `--server`: opens the rows and serves until it is told to stop.
 priv fn serve(about: command_line.About) -> u8
-    needs { std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks }
+    needs { Line, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
 {
     let folder = "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? ""}/hero/var"}/$NAME"
     let file = "$folder/$NAME.sqlite"
-    let server = rpcbin.Server { path: rpcbin.socket_of(NAME), router: rpcbin.router(), service: NAME, version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(NAME), carried: about.carried.clone() }
+    let own = rpcbin.socket_of(NAME)
+    let sockets = own.replace("/$LOCAL/$NAME/rpc_bin.sock", "")
+    let server = rpcbin.Server { path: own, router: rpcbin.router(), service: NAME, version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(NAME), carried: about.carried.clone() }
     try {
         std.sys.Fs.make_dir_all(folder)?
         provide { sql.sqlite.Open(file, readers: 4), store.Place.Is(NAME, 0) } {
             store.make_tables()?
             proxy.proxy.open_rows()?
-            run(server)?
+            seed(!(std.sys.Fs.exists("$sockets/$LOCAL/hero_proxy") ?? false))?
+            attend(server, sockets, own_document(about.carried.api))?
         }
     } catch {
         rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln("$file: $text"); 1 },
@@ -82,15 +149,79 @@ priv fn serve(about: command_line.About) -> u8
     }
 }
 
-/// The commands of this service. They call the running server, and never open its rows. False: no such command.
-priv fn own(args: Vec<str>) -> bool needs { proxy.proxy.ProxyApi, std.sys.Stdio } fails { rpcbin.Fault } { false }
+/// The OpenRPC document of our domain, out of all that the program carries.
+priv fn own_document(api: str) -> str {
+    let v = std.json.Value.parse(api) catch { _ => return "{}" }
+    if v.get_first_view("proxy") is .Some(d) { d.encode() } else { "{}" }
+}
 
-priv fn call(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Stdio } {
+/// The commands of this service. They call the running server, and never open its rows. None: no such command.
+priv fn own(args: Vec<str>) -> Option<u8> needs { proxy.proxy.ProxyApi, proxy.proxy.ProxyRows, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault } {
+    if args == ["doors"] {
+        for d in proxy.proxy.ProxyApi.domain_list()? {
+            let how = if !d.enabled { "off " } else if d.auth_mode == .None { "open" } else { "shut" }
+            command_line.say("${d.sid ?? ""}  $how  ${d.domain}${d.path_prefix ?? ""}  ->  ${word(d.target_type)} ${if d.target_type == .RouterUi { d.strip_prefix ?? word(d.rewrite ?? .Mount) } else { d.target.clone() }}")
+        }
+        return .Some(0)
+    }
+    if args[0] == "open" && args.len() == 3 { return .Some(made(proxy.proxy.DomainAdd { domain: args[1].clone(), target_type: .HttpRpc, target: args[2].clone() })?) }
+    if args[0] == "folder" && args.len() == 3 {
+        let dir = std.sys.Fs.resolve(args[2]) catch { _ => { std.sys.Stdio.eprintln("there is no folder ${args[2]}"); return .Some(1) } }
+        return .Some(made(proxy.proxy.DomainAdd { domain: args[1].clone(), target_type: .Dir, target: dir })?)
+    }
+    if args[0] == "close" && args.len() == 2 { return .Some(gone(proxy.proxy.ProxyApi.domain_remove(args[1])?)) }
+    if args == ["listeners"] {
+        let on = [s.sid.clone() for s in proxy.proxy.ProxyApi.listener_status()? if s.active]
+        for l in proxy.proxy.ProxyRows.listener_list_full()? {
+            command_line.say("${if is_one_of(on, l.sid ?? "") { "*" } else { " " }} ${l.sid ?? ""}  ${l.address}${if l.tls_terminated_upstream { "  behind a web server with a certificate" } else { "" }}${if l.enabled { "" } else { "  off" }}")
+        }
+        return .Some(0)
+    }
+    if args[0] == "listen" && args.len() == 2 {
+        let l = proxy.proxy.ProxyApi.listener_add(proxy.proxy.ListenerAdd { address: args[1].clone() })?
+        let sid = l.sid ?? ""
+        try { let _ = proxy.proxy.ProxyApi.listener_start(sid)? } catch {
+            rpcbin.Fault { text, .. } => {
+                // It would try again at every start, and nobody asked for that.
+                let _ = proxy.proxy.ProxyApi.listener_remove(sid) ?? false
+                std.sys.Stdio.eprintln(text)
+                return .Some(1)
+            },
+        }
+        command_line.say("$sid  ${l.address}")
+        return .Some(0)
+    }
+    if args[0] == "unlisten" && args.len() == 2 { return .Some(gone(proxy.proxy.ProxyApi.listener_remove(args[1])?)) }
+    if args == ["services"] {
+        for p in proxy.proxy.ProxyApi.publishable_list()? { command_line.say("${p.r#service}  ${std.text.join([word(t) for t in p.types], ", ")}") }
+        return .Some(0)
+    }
+    if args == ["check"] {
+        let bad: u64 = 0
+        for t in proxy.proxy.ProxyApi.diag_run()? { if !t.ok { bad += 1; command_line.say("${word(t.category)}  ${t.name}: ${t.detail}") } }
+        if bad == 0 { command_line.say("all is well") }
+        return .Some(if bad == 0 { 0 } else { 1 })
+    }
+    .None
+}
+
+priv fn made(a: proxy.proxy.DomainAdd) -> u8 needs { proxy.proxy.ProxyApi, std.sys.Stdio } fails { rpcbin.Fault } {
+    let d = proxy.proxy.ProxyApi.domain_add(a)?
+    command_line.say("${d.sid ?? ""}  ${d.domain}")
+    0
+}
+
+priv fn gone(was: bool) -> u8 needs { std.sys.Stdio } {
+    command_line.say(if was { "taken away" } else { "there was none" })
+    if was { 0 } else { 1 }
+}
+
+priv fn call(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     try {
         let peer = command_line.connect(NAME)?
         defer { command_line.disconnect(peer) ?? () }
-        let known = provide { proxy.proxy.ProxyApi.Remote(peer) } { own(args)? }
-        if known { 0 } else { command_line.wrong_command(NAME) }
+        let code = provide { proxy.proxy.ProxyApi.Remote(peer), proxy.proxy.ProxyRows.Remote(peer) } { own(args)? }
+        code ?? command_line.wrong_command(NAME)
     } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
 }
 
@@ -101,6 +232,6 @@ pub fn main() -> u8 {
         let about = about(provide { Inside } { carried() })
         // First the standard commands: none of them opens the rows or makes a file.
         if command_line.standard(about, args) is .Some(code) { return code }
-        if args == ["--server"] { provide { std.sys.Signals.Live } { serve(about) } } else { call(args) }
+        if args == ["--server"] { provide { std.sys.Signals.Live, Line } { serve(about) } } else { call(args) }
     }
 }

@@ -1,27 +1,182 @@
-/// What the domain `proxy` does. This file is yours: `oschema` made it once, and never writes it again.
+/// What the domain `proxy` does. Who may call what is in `main.blood`: every change, and what shows the insides, is
+/// for an admin.
 namespace proxy.proxy
 
-pub layer ProxyApi.Live: ProxyApi {
-    fn service_list() -> std.Vec<ServiceInfo> fails { rpcbin.Fault } { rpcbin.not_made("service_list")? }
-    fn socket_list() -> std.Vec<str> fails { rpcbin.Fault } { rpcbin.not_made("socket_list")? }
-    fn publishable_list() -> std.Vec<Publishable> fails { rpcbin.Fault } { rpcbin.not_made("publishable_list")? }
-    fn endpoint_stop(name: str) -> str fails { rpcbin.Fault } { rpcbin.not_made("endpoint_stop")? }
-    fn endpoint_start(name: str) -> str fails { rpcbin.Fault } { rpcbin.not_made("endpoint_start")? }
-    fn endpoint_list_stopped() -> std.Vec<str> fails { rpcbin.Fault } { rpcbin.not_made("endpoint_list_stopped")? }
-    fn domain_list() -> std.Vec<DomainRoute> fails { rpcbin.Fault } { rpcbin.not_made("domain_list")? }
-    fn domain_get(sid: str) -> DomainRoute fails { rpcbin.Fault } { rpcbin.not_made("domain_get")? }
-    fn domain_add(params: DomainAdd) -> DomainRoute fails { rpcbin.Fault } { rpcbin.not_made("domain_add")? }
-    fn domain_update(params: DomainUpdate) -> DomainRoute fails { rpcbin.Fault } { rpcbin.not_made("domain_update")? }
-    fn domain_remove(sid: str) -> bool fails { rpcbin.Fault } { rpcbin.not_made("domain_remove")? }
-    fn listener_add(params: ListenerAdd) -> Listener fails { rpcbin.Fault } { rpcbin.not_made("listener_add")? }
-    fn listener_remove(sid: str) -> bool fails { rpcbin.Fault } { rpcbin.not_made("listener_remove")? }
-    fn listener_status() -> std.Vec<ListenerStatus> fails { rpcbin.Fault } { rpcbin.not_made("listener_status")? }
-    fn listener_start(sid: str) -> bool fails { rpcbin.Fault } { rpcbin.not_made("listener_start")? }
-    fn certificate_list() -> std.Vec<Certificate> fails { rpcbin.Fault } { rpcbin.not_made("certificate_list")? }
-    fn mycelium_info() -> MyceliumInfo fails { rpcbin.Fault } { rpcbin.not_made("mycelium_info")? }
-    fn diag_run() -> std.Vec<DiagTest> fails { rpcbin.Fault } { rpcbin.not_made("diag_run")? }
-    fn diag_port_check(ports: std.Vec<u64>) -> std.Vec<u64> fails { rpcbin.Fault } { rpcbin.not_made("diag_port_check")? }
-    fn settings_get(key: str) -> Setting fails { rpcbin.Fault } { rpcbin.not_made("settings_get")? }
-    fn settings_set(params: SettingsSet) -> Setting fails { rpcbin.Fault } { rpcbin.not_made("settings_set")? }
-    fn settings_list() -> std.Vec<Setting> fails { rpcbin.Fault } { rpcbin.not_made("settings_list")? }
+priv fn not_there(what: str) -> rpcbin.Fault { rpcbin.Fault { status: 1, code: -32002, text: what.clone() } }
+
+/// An empty text takes a value away.
+priv fn or_none(x: Option<str>) -> Option<str> { if x is .Some(s) && !store.is_blank(s) { .Some(s.clone()) } else { .None } }
+
+/// The same name and path is one door.
+priv fn need_free(d: DomainRoute) needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let name = proxy.door_name(d.domain)
+    for o in store.all<DomainRoute>()? {
+        if (o.sid ?? "") != (d.sid ?? "") && proxy.door_name(o.domain) == name && proxy.prefix_of(o) == proxy.prefix_of(d) {
+            fail store.refused("domain: ${d.domain} has a door for ${proxy.prefix_of(d)} already (${o.sid ?? ""})")
+        }
+    }
+}
+
+/// A door to a service that does not do what the door needs would only ever show errors.
+priv fn need_domain(d: DomainRoute) needs { proxy.Behind, proxy.Line, std.sys.Net, std.sys.Stdio } fails { rpcbin.Fault } {
+    let domain = match d.target_type { .HttpRpc => "http", .Vfs => "vfs", _ => return }
+    // With a list of methods it is for a WebSocket, and pages are not needed.
+    if d.target_type == .HttpRpc && d.allowed_methods is .Some(_) { return }
+    let .Some((hero, name)) = proxy.read_service(d.target) else { return }
+    match proxy.has_domain(hero, name, domain) {
+        .Yes => (),
+        .No => fail store.refused("target: '$name' does not answer the domain $domain"),
+        .Unknown => std.sys.Stdio.eprintln("door ${d.domain}: nobody could say whether $name answers the domain $domain"),
+    }
+}
+
+pub layer ProxyApi.Live: ProxyApi needs { proxy.Keeper, proxy.Floor, proxy.Behind, proxy.Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    fn service_list() -> std.Vec<ServiceInfo> fails { rpcbin.Fault } {
+        [ServiceInfo { name: n.clone(), socket_path: p.clone(), socket_type: .Openrpc, status: if up { .Ok } else { .Unreachable } } for (n, p, up) in proxy.sockets_here()]
+    }
+    fn socket_list() -> std.Vec<str> fails { rpcbin.Fault } { [p.clone() for (_, p, _) in proxy.sockets_here()] }
+    fn publishable_list() -> std.Vec<Publishable> fails { rpcbin.Fault } {
+        let out: Vec<Publishable> = []
+        for (name, path, up) in proxy.sockets_here() {
+            if !up || !path.ends_with("/rpc_bin.sock") { continue }
+            let types: Vec<TargetType> = []
+            if proxy.has_domain(proxy.LOCAL, name, "http") is .Yes { types.push(.HttpRpc) }
+            if proxy.has_domain(proxy.LOCAL, name, "vfs") is .Yes { types.push(.Vfs) }
+            if !types.is_empty() { out.push(Publishable { r#service: name.clone(), types }) }
+        }
+        out
+    }
+    fn endpoint_stop(name: str) -> str fails { rpcbin.Fault } {
+        let n = std.text.trim(name)
+        if n.is_empty() || n.contains("/") { fail store.refused("name: the name of a service") }
+        proxy.Keeper.stop(n)
+        n
+    }
+    fn endpoint_start(name: str) -> str fails { rpcbin.Fault } {
+        let n = std.text.trim(name)
+        if n.is_empty() || n.contains("/") { fail store.refused("name: the name of a service") }
+        proxy.Keeper.go_on(n)
+        n
+    }
+    fn endpoint_list_stopped() -> std.Vec<str> fails { rpcbin.Fault } { let all = proxy.Keeper.stopped(); all.sort(); all }
+    fn domain_list() -> std.Vec<DomainRoute> fails { rpcbin.Fault } { proxy.in_order(store.all<DomainRoute>()?) }
+    fn domain_get(sid: str) -> DomainRoute fails { rpcbin.Fault } {
+        let found: Option<DomainRoute> = store.find<DomainRoute>(sid)?
+        let .Some(d) = found else { fail not_there("no door $sid") }
+        d
+    }
+    fn domain_add(params: DomainAdd) -> DomainRoute fails { rpcbin.Fault } {
+        let p = params.clone()
+        let d = DomainRoute {
+            domain: p.domain, path_prefix: or_none(p.path_prefix), target_type: p.target_type, target: p.target, strip_prefix: or_none(p.strip_prefix), rewrite: p.rewrite,
+            home_path: or_none(p.home_path), unavailable_note: or_none(p.unavailable_note), response_headers: or_none(p.response_headers),
+            allowed_services: or_none(p.allowed_services), allowed_methods: or_none(p.allowed_methods), context: p.context,
+            https_redirect: p.https_redirect ?? false, auth_mode: p.auth_mode ?? .None, browse: p.browse ?? false, enabled: p.enabled ?? true,
+            priority: p.priority ?? 100, notes: or_none(p.notes), r#service: or_none(p.r#service),
+        }
+        need_free(d)?
+        need_domain(d)?
+        store.put(d)?
+    }
+    fn domain_update(params: DomainUpdate) -> DomainRoute fails { rpcbin.Fault } {
+        let p = params.clone()
+        let found: Option<DomainRoute> = store.find<DomainRoute>(p.sid)?
+        let .Some(d) = found else { fail not_there("no door ${p.sid}") }
+        let (kind, target) = (d.target_type, d.target.clone())
+        if p.domain is .Some(x) { d.domain = x.clone() }
+        if p.path_prefix is .Some(_) { d.path_prefix = or_none(p.path_prefix) }
+        if p.target_type is .Some(x) { d.target_type = x }
+        if p.target is .Some(x) { d.target = x.clone() }
+        if p.strip_prefix is .Some(_) { d.strip_prefix = or_none(p.strip_prefix) }
+        if p.rewrite is .Some(x) { d.rewrite = .Some(x) }
+        if p.home_path is .Some(_) { d.home_path = or_none(p.home_path) }
+        if p.unavailable_note is .Some(_) { d.unavailable_note = or_none(p.unavailable_note) }
+        if p.response_headers is .Some(_) { d.response_headers = or_none(p.response_headers) }
+        if p.allowed_services is .Some(_) { d.allowed_services = or_none(p.allowed_services) }
+        if p.allowed_methods is .Some(_) { d.allowed_methods = or_none(p.allowed_methods) }
+        if p.context is .Some(x) { d.context = if x < 0 { .None } else { .Some(x) } }
+        if p.https_redirect is .Some(x) { d.https_redirect = x }
+        if p.auth_mode is .Some(x) { d.auth_mode = x }
+        if p.browse is .Some(x) { d.browse = x }
+        if p.enabled is .Some(x) { d.enabled = x }
+        if p.priority is .Some(x) { d.priority = x }
+        if p.notes is .Some(_) { d.notes = or_none(p.notes) }
+        if p.r#service is .Some(_) { d.r#service = or_none(p.r#service) }
+        // Another kind of door has other parts: what the old one needed would be refused.
+        if d.target_type != .RouterUi && p.rewrite is .None { d.rewrite = .None }
+        need_free(d)?
+        if d.target_type != kind || d.target != target { need_domain(d)? }
+        store.put(d)?
+    }
+    fn domain_remove(sid: str) -> bool fails { rpcbin.Fault } { store.delete<DomainRoute>(sid)? }
+    fn listener_add(params: ListenerAdd) -> Listener fails { rpcbin.Fault } {
+        let p = params.clone()
+        for l in store.all<Listener>()? {
+            if proxy.is_same_address(l.address, p.address) { fail store.refused("address '${std.text.trim(p.address)}' is already held by another listener") }
+        }
+        store.put(Listener { address: p.address, enabled: p.enabled ?? true, auto_start: p.auto_start ?? true, notes: or_none(p.notes), tls: p.tls, tls_terminated_upstream: p.tls_terminated_upstream ?? false })?
+    }
+    fn listener_remove(sid: str) -> bool fails { rpcbin.Fault } { store.delete<Listener>(sid)? }
+    fn listener_status() -> std.Vec<ListenerStatus> fails { rpcbin.Fault } {
+        let open = [s.clone() for (s, _) in proxy.Keeper.open()]
+        let out: Vec<ListenerStatus> = []
+        for l in store.all<Listener>()? {
+            let sid = (l.sid ?? "").clone()
+            let active = proxy.is_one_of(open, sid)
+            out.push(ListenerStatus { sid, address: l.address.clone(), active })
+        }
+        out
+    }
+    fn listener_start(sid: str) -> bool fails { rpcbin.Fault } {
+        let found: Option<Listener> = store.find<Listener>(sid)?
+        let .Some(l) = found else { fail not_there("listener $sid not found") }
+        if !l.enabled { fail store.refused("listener $sid is disabled; enable it before starting") }
+        proxy.open_listener(l) catch { proxy.Wrong { why } => fail rpcbin.Fault { status: 1, code: -32603, text: why } }
+        true
+    }
+    /// A front holds them, never this proxy.
+    fn certificate_list() -> std.Vec<Certificate> fails { rpcbin.Fault } { [] }
+    fn mycelium_info() -> MyceliumInfo fails { rpcbin.Fault } { proxy.mycelium_now() }
+    fn diag_run() -> std.Vec<DiagTest> fails { rpcbin.Fault } {
+        let out: Vec<DiagTest> = []
+        let open = [s.clone() for (s, _) in proxy.Keeper.open()]
+        for l in store.all<Listener>()? {
+            let on = proxy.is_one_of(open, l.sid ?? "")
+            let off = if !l.enabled { "it is disabled" } else if !l.auto_start { "it does not start by itself" } else { "it could not be opened, or was not started since it was added" }
+            out.push(DiagTest { category: .Listener, name: l.address.clone(), ok: on, detail: if on { "open" } else { off } })
+            if !on { continue }
+            let .Some((ip, port)) = proxy.read_address(l.address) else { continue }
+            let here = if ip == (proxy.read_ip("::") ?? ip) || ip == (proxy.read_ip("0.0.0.0") ?? ip) { proxy.read_ip("127.0.0.1") ?? ip } else { ip }
+            let ok = proxy.is_open(here, port)
+            out.push(DiagTest { category: .Port, name: "port $port", ok, detail: if ok { "takes connections" } else { "takes no connections" } })
+        }
+        if out.is_empty() { out.push(DiagTest { category: .Listener, name: "listeners", ok: false, detail: "there is none: nobody can reach this proxy" }) }
+        let all = proxy.sockets_here()
+        for (n, p, up) in all { out.push(DiagTest { category: .HttpForward, name: n.clone(), ok: up, detail: if up { "answers on $p" } else { "$p is there, and nobody answers" } }) }
+        if all.is_empty() { out.push(DiagTest { category: .HttpForward, name: "services", ok: false, detail: "no service has a socket" }) }
+        out
+    }
+    fn diag_port_check(ports: std.Vec<u64>) -> std.Vec<u64> fails { rpcbin.Fault } {
+        if ports.len() > 64 { fail store.refused("ports: at most 64 at a time") }
+        let .Some(here) = proxy.read_ip("127.0.0.1") else { return [] }
+        [p for p in ports if p >= 1 && p <= 65535 && proxy.is_open(here, p.to_u16())]
+    }
+    fn settings_get(key: str) -> Setting fails { rpcbin.Fault } {
+        let k = std.text.trim(key)
+        for s in store.all<Setting>()? { if s.key == k { return s.clone() } }
+        Setting { key: k, value: "" }
+    }
+    fn settings_set(params: SettingsSet) -> Setting fails { rpcbin.Fault } {
+        let s = ProxyApi.Live.setting(params.key)?
+        s.value = std.text.trim(params.value)
+        store.put(s)?
+    }
+    fn settings_list() -> std.Vec<Setting> fails { rpcbin.Fault } { store.all<Setting>()? }
+}
+
+priv fn ProxyApi.Live.setting(key: str) -> Setting needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let k = std.text.trim(key)
+    if k.is_empty() { fail store.refused("key is required") }
+    for s in store.all<Setting>()? { if s.key == k { return s.clone() } }
+    Setting { key: k, value: "" }
 }

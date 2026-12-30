@@ -38,6 +38,8 @@ pub enum Job {
     Calls { hero: str, name: str, allowed: str },
     Vfs { hero: str, name: str, path: str, prefix: str },
     /// The services with this surface: the page of a door that has no page of its own.
+    /// How it goes with us, and with the router.
+    Health,
     Index { door: str, surface: str, link: str, status: u16 },
     Home,
 }
@@ -214,6 +216,7 @@ priv fn own_path(w: World, path: str) -> Step {
         "/.well-known/heroservice.json" => say(json(200, "{\"protocol\":\"openrpc\",\"name\":\"hero_proxy\",\"title\":\"Hero Proxy\",\"version\":\"$VERSION\",\"description\":\"The web entrance of a Hero\",\"socket\":\"rpc_bin\"}")),
         "/openrpc.json" => say(json(200, w.openrpc)),
         "/_ping" => say(json(200, "{\"status\":\"pong\",\"service\":\"hero_proxy\",\"version\":\"$VERSION\"}")),
+        "/health" | "/health.json" => .Pass { go: Go { to: .Work { job: .Health }, method: "GET", path: path.clone(), query: .None, headers: [] } },
         _ => say(json(200, "{\"status\":\"ok\",\"service\":\"hero_proxy\",\"version\":\"$VERSION\"}")),
     }
 }
@@ -346,14 +349,7 @@ priv fn joined(a: Vec<Header>, b: Vec<Header>) -> Vec<Header> {
 }
 
 /// The path in the URL of a door goes before that of the request.
-priv fn joined_path(d: proxy.proxy.DomainRoute, path: str) -> str {
-    if d.target_type == .Mycelium { return path.clone() }
-    let rest = d.target[(d.target.find("://") ?? 0) + 3..d.target.len()]
-    let from = rest.find("/") catch { _ => return path.clone() }
-    let base = rest[from..rest.len()]
-    let end = base.find("?") ?? base.len()
-    "${no_slash(base[0..end])}$path"
-}
+priv fn joined_path(d: proxy.proxy.DomainRoute, path: str) -> str { if d.target_type == .Mycelium { path.clone() } else { "${base_of(d.target)}$path" } }
 
 priv fn place_text(host: str, port: u16, tls: bool) -> str {
     let h = if host.contains(":") { "[$host]" } else { host.clone() }

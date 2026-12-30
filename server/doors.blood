@@ -175,6 +175,15 @@ priv fn only(s: str, more: str) -> bool {
     true
 }
 
+/// The path in a URL, without a slash at its end.
+pub fn base_of(url: str) -> str {
+    let start = url.find("://") catch { _ => return "" }
+    let rest = url[start + 3..url.len()]
+    let from = rest.find("/") catch { _ => return "" }
+    let base = rest[from..rest.len()]
+    no_slash(base[0..base.find("?") ?? base.len()]).clone()
+}
+
 /// Whether a target is the router of this Hero, however it is written: it then has every service behind it.
 pub fn is_router(kind: proxy.proxy.TargetType, target: str) -> bool {
     if kind == .RouterUi { return true }
@@ -323,6 +332,9 @@ pub fn open_to_all(d: proxy.proxy.DomainRoute) -> Option<str> {
     let prefix = prefix_of(d)
     let good = if d.target_type == .RouterUi {
         has(d.allowed_services) || d.rewrite is .Some(.MountAll) && names_service(strip)
+    } else if d.target_type != .Socket && !base_of(d.target).is_empty() {
+        // What is in the URL goes before every path: then the prefix says nothing of where it ends.
+        false
     } else {
         prefix == GUEST && strip.is_empty() || strip.is_empty() && names_service(prefix) || !strip.is_empty() && covers(no_slash(strip), prefix) && names_service(without(prefix, strip))
     }

@@ -30,11 +30,11 @@ pub shareable service Talks {
     fn closed()
 }
 
-pub layer Talks.On(waiting: std.sync.Channel<Talk>, count: std.sync.Atomic<u64>, waker: std.sys.Waker): Talks {
+pub layer Talks.On(waiting: std.sync.Channel<Talk>, count: std.sync.Atomic<u64>, bell: i32): Talks needs { std.sys.Net } {
     fn open(t: Talk) -> bool {
         if count.fetch_add(1, .AcqRel) >= MOST_TALKERS { let _ = count.fetch_sub(1, .AcqRel); return false }
         if !(waiting.try_send(t.clone()) is .Ok(_)) { let _ = count.fetch_sub(1, .AcqRel); return false }
-        waker.wake()
+        ring(bell)
         true
     }
     fn next() -> Option<Talk> { if waiting.try_recv() is .Ok(t) { .Some(t) } else { .None } }
@@ -286,7 +286,7 @@ pub fn verdict(status: u16, body: str) -> Result<str, str> {
         if x.get_first_view("error") is .Some(e) && e is .Object { .. } && e.get_first_view("code") is .Some(_) { return .Err(e.encode()) }
         if status == 200 && x.get_first_view("result") is .Some(r) { return .Ok(r.encode()) }
     }
-    if status == 400 && v is .None && body.len() < 300 { return .Err(error_json(NO_PARAMS, std.text.trim(body))) }
+    if status == 400 && v is .None && body.len() < 300 { return .Err(error_json(-32000, std.text.trim(body))) }
     .Err(error_json(INSIDE, DOWN))
 }
 
@@ -351,7 +351,10 @@ priv fn lost(a: Asked, mut t: Talker) -> bool {
     true
 }
 
-pub fn talk(mut p: std.sys.Poller, stop: std.tasks.CancelToken) needs { Talks, Behind, Line, std.sys.Net, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
+pub fn talk(ear: i32) needs { Floor, Talks, Behind, Line, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+    let p = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut p) ?? () }
+    let _ = eye(mut p, ear, token(0, 3), 0, 1)
     let talkers: Map<u64, Talker> = Map.new()
     let asked: Map<u64, Asked> = Map.new()
     defer {
@@ -361,9 +364,10 @@ pub fn talk(mut p: std.sys.Poller, stop: std.tasks.CancelToken) needs { Talks, B
     let last: u64 = 0
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity(256)
     let swept: u64 = 0
-    while !stop.is_cancelled() {
+    while !Floor.is_over() {
         let _ = std.sys.Poll.wait(mut p, mut events, .Some(500_000_000))?
         let now = now_ms()
+        hush(ear)
         // Whose buffers changed.
         let busy: Set<u64> = Set.new()
         while Talks.next() is .Some(t) {
@@ -376,6 +380,7 @@ pub fn talk(mut p: std.sys.Poller, stop: std.tasks.CancelToken) needs { Talks, B
         }
         for e in events {
             let id = e.token.raw / 4
+            if e.token.raw % 4 == 3 { continue }
             if e.token.raw % 4 == 0 { let _ = busy.insert(id); continue }
             let .Some(a) = asked.remove(id) else { continue }
             let .Some(t) = talkers.remove(a.of) else { close(a.raw); continue }

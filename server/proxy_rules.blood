@@ -1,9 +1,27 @@
-/// The rules of `proxy` that its schema cannot say. This file is yours: `oschema` made it once.
-///
-/// `fn before(mut x: Self) fails { rpcbin.Fault }` looks at a row before it is written: it refuses
-/// the row, or puts it right. `store.Rules` has the others. Without them a type has only the rules of the schema.
+/// The rules of `proxy` that its schema cannot say: for the methods, and for rows that are written directly.
 namespace proxy.proxy
 
-impl store.Rules for DomainRoute {}
-impl store.Rules for Listener {}
-impl store.Rules for Setting {}
+impl store.Rules for DomainRoute {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        x = proxy.checked(x) catch { proxy.Wrong { why } => fail store.refused(why) }
+    }
+}
+
+impl store.Rules for Listener {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        x.address = std.text.trim(x.address)
+        if proxy.read_address(x.address) is .None { fail store.refused("address: '${x.address}' is no address with a port, such as [::]:8080") }
+        if x.tls is .Some(_) { fail store.refused("tls: this proxy holds no certificates; put a web server in front and use tls_terminated_upstream") }
+    }
+}
+
+impl store.Rules for Setting {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        x.key = std.text.trim(x.key)
+        if x.key != proxy.TRUSTED { fail store.refused("key: '${x.key}' is no setting; there is only ${proxy.TRUSTED}") }
+        for one in x.value.split(",") {
+            let ip = std.text.trim(one)
+            if !ip.is_empty() && proxy.read_ip(ip) is .None { fail store.refused("value: '$ip' is no IP address") }
+        }
+    }
+}

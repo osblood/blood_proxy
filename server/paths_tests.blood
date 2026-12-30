@@ -58,3 +58,10 @@ test "whom a path is for" {
     assert stays_here(.Mount { root: "/far/a/ui" }, "/far/a/api/b/rpc")
     assert names_service("/local/hero_db/ui") && !names_service("/local/api") && !names_service("/far/hero_db") && !names_service("/local")
 }
+
+test "a key in a path does not get in the log" {
+    assert shown_path("/local/hero_code/ui/") == "/local/hero_code/ui/"
+    assert shown_path("/local/hero_agent/api/shared/ab12/x.pdf") == "/local/hero_agent/api/shared/***/x.pdf"
+    assert shown_path("/x/abcdefghij0123456789.html") == "/x/***"
+    assert shown_path("/a/b.c/abcdefghij.0123456789") == "/a/b.c/abcdefghij.0123456789"
+}

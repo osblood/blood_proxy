@@ -57,3 +57,27 @@ pub fn connected(raw: i32) -> bool needs { std.sys.Net } {
 pub fn address(ip: std.sys.IpAddr, port: u16) -> std.sys.SocketAddr {
     match plain_ip(ip) { .V4(v) => .V4 { ip: v, port }, .V6(v) => .V6 { ip: v, port } }
 }
+
+/// Wakes a loop out of its wait, from any task: a byte into one end, and the loop watches the other.
+pub struct Bell { pub ring: i32, pub ear: i32 }
+
+pub fn Bell.new() -> Bell needs { std.sys.Net } fails { std.sys.IoError } {
+    let (a, b) = open_pair()?
+    std.sys.Net.set_nonblocking(a, true) ?? ()
+    std.sys.Net.set_nonblocking(b, true) ?? ()
+    Bell { ring: std.os.into_raw(move a), ear: std.os.into_raw(move b) }
+}
+
+pub fn Bell.close(b: Bell) needs { std.sys.Net } { close(b.ring); close(b.ear) }
+
+/// When it is full, it rings already.
+pub fn ring(raw: i32) needs { std.sys.Net } {
+    let one = std.bytes.Bytes.new()
+    one.push_byte(1)
+    let _ = send(raw, mut one)
+}
+
+pub fn hush(ear: i32) needs { std.sys.Net } {
+    let some = std.bytes.Bytes.new()
+    while recv(ear, mut some, 4096) is .Some { some.clear() }
+}

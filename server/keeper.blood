@@ -1,0 +1,141 @@
+/// What the methods change and the loop uses: which listeners are open, which services are stopped, and the rows as the
+/// loop knows them. None of it is stored but the rows.
+namespace proxy
+
+pub shareable service Keeper {
+    /// `$PATH_SOCKETS`.
+    fn sockets() -> str
+    fn openrpc() -> str
+    /// sid and address of the open listeners.
+    fn open() -> Vec<(str, str)>
+    fn opened(sid: str, address: str)
+    fn shut(sid: str)
+    fn stopped() -> Vec<str>
+    fn stop(name: str)
+    fn go_on(name: str)
+}
+
+pub struct Holding { priv open: Map<str, str>, priv stopped: Set<str> }
+
+pub fn Holding.new() -> Holding { Holding { open: Map.new(), stopped: Set.new() } }
+
+pub layer Keeper.On(sockets: str, openrpc: str, all: std.sync.Mutex<Holding>): Keeper {
+    fn sockets() -> str { sockets.clone() }
+    fn openrpc() -> str { openrpc.clone() }
+    fn open() -> Vec<(str, str)> { all.with { mut m => [(k.clone(), a.clone()) for (k, a) in m.open.entries()] } }
+    fn opened(sid: str, address: str) { all.with { mut m => { m.open.insert(sid.clone(), address.clone()) } } }
+    fn shut(sid: str) { all.with { mut m => { let _ = m.open.remove(sid) } } }
+    fn stopped() -> Vec<str> { all.with { mut m => [s.clone() for s in m.stopped.items_view()] } }
+    fn stop(name: str) { all.with { mut m => { let _ = m.stopped.insert(name.clone()) } } }
+    fn go_on(name: str) { all.with { mut m => { let _ = m.stopped.remove(name) } } }
+}
+
+/// `host:port`, with an address and no name.
+pub fn read_address(text: str) -> Option<(std.sys.IpAddr, u16)> {
+    let t = std.text.trim(text)
+    let at = t.len()
+    while at > 0 && t.byte(at - 1) != 58 { at -= 1 }
+    if at < 2 { return .None }
+    let port: Option<u64> = try std.num.parse_u64(t[at..t.len()])
+    let .Some(p) = port else { return .None }
+    if p == 0 || p > 65535 { return .None }
+    let host = t[0..at - 1].clone()
+    if host.starts_with("[") && host.ends_with("]") { host = host[1..host.len() - 1].clone() } else if host.contains(":") { return .None }
+    let .Some(ip) = read_ip(host) else { return .None }
+    .Some((ip, p.to_u16()))
+}
+
+pub fn is_same_address(a: str, b: str) -> bool {
+    match (read_address(a), read_address(b)) { (.Some(x), .Some(y)) => x.0 == y.0 && x.1 == y.1, _ => false }
+}
+
+/// Opens the listener, and gives it to the loop.
+pub fn open_listener(l: proxy.proxy.Listener) needs { Keeper, Floor, std.sys.Net } fails { Wrong } {
+    let sid = (l.sid ?? "").clone()
+    for (s, _) in Keeper.open() { if s == sid { return } }
+    let .Some((ip, port)) = read_address(l.address) else { fail Wrong { why: "'${l.address}' is no address with a port" } }
+    let fd = std.sys.Net.listen(match ip { .V4(v) => .V4 { ip: v, port }, .V6(v) => .V6 { ip: v, port } }, std.sys.ListenOptions { backlog: 1024, v6_only: if ip is .V6(_) { .Some(false) } else { .None } }) catch {
+        std.sys.IoError { kind, .. } => fail Wrong { why: "cannot listen on ${l.address}: $kind" },
+    }
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    Keeper.opened(sid, l.address)
+    Floor.order(.Listen { sid: sid.clone(), raw: std.os.into_raw(move fd), fronted: l.tls_terminated_upstream })
+}
+
+/// Reads the rows again, and tells the loop. After every change, and once it is stored.
+pub fn refresh() needs { Keeper, Floor, sql.Db, store.Place } fails { rpcbin.Fault } {
+    let rows = store.all<proxy.proxy.Listener>()?
+    for (sid, address) in Keeper.open() {
+        let stays = false
+        for l in rows { if (l.sid ?? "") == sid && l.enabled && l.address == address { stays = true } }
+        if !stays { Keeper.shut(sid); Floor.order(.Close { sid: sid.clone() }) }
+    }
+    Floor.order(.World { world: world_now()? })
+}
+
+pub fn world_now() -> World needs { Keeper, sql.Db, store.Place } fails { rpcbin.Fault } {
+    let trusted: Vec<std.sys.IpAddr> = []
+    for s in store.all<proxy.proxy.Setting>()? {
+        if s.key != TRUSTED { continue }
+        for one in s.value.split(",") { if read_ip(std.text.trim(one)) is .Some(ip) { trusted.push(plain_ip(ip)) } }
+    }
+    World { doors: in_order(store.all<proxy.proxy.DomainRoute>()?), stopped: Keeper.stopped(), trusted, sockets: Keeper.sockets(), openrpc: Keeper.openrpc() }
+}
+
+/// The one setting there is.
+pub const TRUSTED: str = "trusted_upstreams"
+
+/// Sockets of the services of this Hero: name, path, and whether one answers there.
+pub fn sockets_here() -> Vec<(str, str, bool)> needs { Keeper, std.sys.Fs, std.sys.Net } {
+    let base = "${Keeper.sockets()}/$LOCAL"
+    let out: Vec<(str, str, bool)> = []
+    let all = std.sys.Fs.list(base) catch { _ => return out }
+    let names = [e.name.clone() for e in all if !e.name.starts_with(".")]
+    names.sort()
+    for n in names {
+        for file in ["rpc_bin.sock", "rpc.sock"] {
+            let p = "$base/$n/$file"
+            if !(std.sys.Fs.exists(p) ?? false) { continue }
+            out.push((n.clone(), p.clone(), answers(p)))
+            break
+        }
+    }
+    out
+}
+
+priv fn answers(path: str) -> bool needs { std.sys.Net } {
+    let fd = open_unix(path) catch { _ => return false }
+    std.sys.Net.close_quiet(move fd)
+    true
+}
+
+/// Whether somebody listens there. A third of a second is long on one machine.
+pub fn is_open(ip: std.sys.IpAddr, port: u16) -> bool needs { std.sys.Net } {
+    let fd = std.sys.Net.connect(address(ip, port), .Some(std.os.Timespec { sec: 0, nsec: 300_000_000 })) catch { _ => return false }
+    std.sys.Net.close_quiet(move fd)
+    true
+}
+
+priv fn at_key(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_first_view(key) is .Some(x) && x is .Str { value } && !value.is_empty() { .Some(value.clone()) } else { .None }
+}
+
+/// What the router says of the overlay network. It has no error: that it is not there is an answer too.
+pub fn mycelium_now() -> proxy.proxy.MyceliumInfo needs { Behind, Line, std.sys.Net } {
+    let none = proxy.proxy.MyceliumInfo { available: false }
+    let .Some(h) = ask_router("POST", "/api/mycelium/rpc", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"node_status\",\"params\":{}}", 5000) else {
+        none.error = .Some("hero_router does not answer")
+        return none
+    }
+    let v = std.json.Value.parse(h.body) catch { _ => { none.error = .Some("hero_router gave no answer that can be read"); return none } }
+    let .Some(r) = v.get_first_view("result") else { none.error = .Some("Mycelium does not run"); return none }
+    let ipv6 = at_key(r, "node_ip")
+    if ipv6 is .None { none.error = .Some("Mycelium has no address"); return none }
+    proxy.proxy.MyceliumInfo { available: true, ipv6, subnet: at_key(r, "node_subnet"), node_pubkey: at_key(r, "node_pubkey") }
+}
+
+test "addresses of listeners" {
+    assert read_address("127.0.0.1:80") is .Some(_) && read_address("[::]:8080") is .Some(_)
+    for bad in ["", ":80", "localhost:80", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:70000", "::1:80", "[::1]"] { assert read_address(bad) is .None }
+    assert is_same_address("[::]:80", "[0::0]:80") && !is_same_address("[::]:80", "[::]:81")
+}

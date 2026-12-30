@@ -211,3 +211,40 @@ pub fn stays_here(shape: Shape, path: str) -> bool {
     let own = match shape { .Mount { root } => node_in(root), .MountAll { root } => node_in(root), _ => "" }
     !node.is_empty() && (node == LOCAL || node == own)
 }
+
+// ── a path in the log ───────────────────────────────────────────────────────
+
+/// After these, a part of a path is a key to something: who has the path may read it.
+priv const KEY_AFTER: [str; 5] = ["reports", "shared", "shared-book", "s", "ws"]
+
+/// A path as it may be read in a log: without what lets somebody in. It has no question part.
+pub fn shown_path(path: str) -> str {
+    let out = ""
+    let after = false
+    let first = true
+    for s in path.split("/") {
+        if !first { out.push("/") }
+        first = false
+        out.push(if after && !s.is_empty() || is_key(s) { "***" } else { s })
+        after = is_one_of(KEY_AFTER, s)
+    }
+    if out.len() > 300 { return "${out[0..out.floor_char_boundary(300)]}..." }
+    out
+}
+
+/// Text of a stranger on one line of a log: nothing in it can move the cursor or start a line.
+pub fn on_a_line(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(s) { out.push_byte(if b < 32 || b >= 127 { 95 } else { b }) }
+    out.to_str() ?? ""
+}
+
+/// Twenty or more letters and digits in a row are a key, not a name.
+priv fn is_key(s: str) -> bool {
+    let run: u64 = 0
+    for b in std.bytes.of_str(s) {
+        if b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 95 || b == 45 { run += 1 } else { run = 0 }
+        if run >= 20 { return true }
+    }
+    false
+}

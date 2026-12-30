@@ -35,6 +35,8 @@ pub enum Order {
 
 pub enum Work { Dial { conn: u64, turn: u64, host: str, port: u16 }, Bridge { host: str, port: u16, raw: i32 }, Do { job: Job, go: Go, raw: i32, http1: bool } }
 
+priv const LINES_PER_SECOND: u64 = 50
+
 /// What the loop, the workers and the methods share.
 pub shareable service Floor {
     fn order(o: Order)
@@ -43,12 +45,17 @@ pub shareable service Floor {
     fn give(w: Work) -> bool
     fn work() -> Work fails { std.sync.ChannelClosed }
     fn free()
+    /// Whether one more line may go in the log in this second: whoever asks for nonsense does not fill the disk.
+    fn may_say(second: u64) -> bool
+    /// The loops look at it twice a second.
+    fn is_over() -> bool
+    fn finish()
 }
 
-pub layer Floor.On(orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, busy: std.sync.Atomic<u64>, workers: u64, waker: std.sys.Waker): Floor {
+pub layer Floor.On(orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, busy: std.sync.Atomic<u64>, workers: u64, bell: i32, over: std.sync.Atomic<bool>, said: std.sync.Atomic<u64>): Floor needs { std.sys.Net } {
     fn order(o: Order) {
         let _ = orders.try_send(o.clone())
-        waker.wake()
+        ring(bell)
     }
     fn next_order() -> Option<Order> { if orders.try_recv() is .Ok(o) { .Some(o) } else { .None } }
     fn give(w: Work) -> bool {
@@ -57,6 +64,16 @@ pub layer Floor.On(orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>
     }
     fn work() -> Work fails { std.sync.ChannelClosed } { jobs.recv()? }
     fn free() { let _ = busy.fetch_sub(1, .AcqRel) }
+    fn may_say(second: u64) -> bool {
+        // The second in the high part, the lines of it in the low one. Only the loop asks.
+        let had = said.load(.Relaxed)
+        let n = if had / 1000 == second { had % 1000 } else { 0 }
+        if n >= LINES_PER_SECOND { return false }
+        said.store(second * 1000 + n + 1, .Relaxed)
+        true
+    }
+    fn is_over() -> bool { over.load(.Acquire) }
+    fn finish() { over.store(true, .Release); jobs.close(); ring(bell) }
 }
 
 @derive(std.Copy, std.Eq)
@@ -81,8 +98,9 @@ priv struct Up {
     priv deaf: bool = false,
     priv ended: bool = false,
     priv headed: bool = false,
-    /// Its answer is read whole first: an error of a Hero, of which a page is made.
+    /// Its answer is read whole first: an error of a Hero, of which a page is made, or text to make smaller.
     priv holding: Option<Answer> = .None,
+    priv squeeze: bool = false,
     priv body: Body,
     priv chunked_out: bool = false,
 }
@@ -108,6 +126,12 @@ priv struct Conn {
     priv up: Up,
     /// Counts the requests: an answer of a worker for one that is over is not for the next.
     priv turn: u64 = 0,
+    /// What was asked and when, and what to write of it in the log.
+    priv method: str = "",
+    priv host: str = "",
+    priv target: Vec<u8> = Vec.new<u8>(),
+    priv began: u64 = 0,
+    priv note: str = "",
     /// When something last moved.
     priv since: u64,
     /// What each side is watched for: 1 to read, 2 to write.
@@ -119,7 +143,7 @@ priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_00
 
 // ── one connection ──────────────────────────────────────────────────────────
 
-priv fn drop_up(mut c: Conn) needs { std.sys.Net } {
+priv fn drop_up(mut c: Conn) needs { std.sys.Net, std.sys.Clock } {
     close(c.up.raw)
     c.up = no_up()
     c.up_eye = 0
@@ -128,22 +152,35 @@ priv fn drop_up(mut c: Conn) needs { std.sys.Net } {
 }
 
 /// The request is answered, and nothing of it is left to send.
-priv fn over(mut c: Conn) needs { std.sys.Net } {
+priv fn over(mut c: Conn) needs { std.sys.Net, std.sys.Clock } {
     drop_up(mut c)
     c.turn += 1
     if c.keep && c.body.is_done() { c.phase = .Head; c.scan = 0 } else { c.phase = .Last }
 }
 
-priv fn reply_with(mut c: Conn, r: Reply, head_only: bool) needs { std.sys.Net } {
+priv fn reply_with(mut c: Conn, r: Reply, head_only: bool) needs { std.sys.Net, std.sys.Clock } {
     if !c.body.is_done() { c.keep = false }
-    push_reply(mut c.tx, r, head_only, !c.keep)
+    noted(mut c, r.status)
+    let dated = r.clone()
+    dated.headers.push(head("date", http.format_date(std.sys.Clock.wall())))
+    push_reply(mut c.tx, dated, head_only, !c.keep)
     over(mut c)
+}
+
+/// Only what went wrong is in the log: the status, what was asked, and how long it took until there was an answer.
+priv fn noted(mut c: Conn, status: u16) needs { std.sys.Clock } {
+    if status < 400 { return }
+    // What comes after the question mark can be a key too: it is left out.
+    let end: u64 = 0
+    while end < c.target.len() && c.target[end] != 63 { end += 1 }
+    let path = shown_path(canonical(c.target[0..end]) ?? "/(unreadable)")
+    c.note.push("$status ${on_a_line("${c.method} ${c.host}$path")} ${now_ms() - c.began} ms\n")
 }
 
 priv fn asked_head(c: Conn) -> bool { if c.go is .Some(g) { g.method == "HEAD" } else { false } }
 
 /// Nothing came from the service. When the answer has begun already, all we can do is to end it before its end.
-priv fn failed(w: World, mut c: Conn) needs { std.sys.Net } {
+priv fn failed(w: World, mut c: Conn) needs { std.sys.Net, std.sys.Clock } {
     if c.up.headed { drop_up(mut c); c.keep = false; c.phase = .Last; return }
     let door: Option<proxy.proxy.DomainRoute> = if c.go is .Some(g) { g.door.clone() } else { .None }
     let cors: Vec<Header> = if c.go is .Some(g) { cors_headers(g.cors) } else { [] }
@@ -158,7 +195,7 @@ priv fn open_pair() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { std.
 pub fn open_unix(path: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } { provide { std.sys.Unix.Live } { std.sys.Unix.connect(path)? } }
 
 /// Opens the other side and gives it the head.
-priv fn start(w: World, mut c: Conn, id: u64, whole: Option<u64>) needs { Floor, std.sys.Net } {
+priv fn start(w: World, mut c: Conn, id: u64, whole: Option<u64>) needs { Floor, std.sys.Net, std.sys.Clock } {
     let .Some(go) = c.go.clone() else { c.gone = true; return }
     c.phase = .Exchange
     c.up = no_up()
@@ -216,12 +253,16 @@ priv fn start(w: World, mut c: Conn, id: u64, whole: Option<u64>) needs { Floor,
     }
 }
 
-priv fn begin(w: World, mut c: Conn, id: u64, r: Request) needs { Floor, std.sys.Net, std.sys.Stdio } {
+priv fn begin(w: World, mut c: Conn, id: u64, r: Request) needs { Floor, std.sys.Net, std.sys.Stdio, std.sys.Clock } {
     c.keep = r.keep
     c.old = r.old
     c.waits = r.waits
     c.body = r.body.clone()
     c.html = wants_page(r.ask.headers)
+    c.method = r.ask.method.clone()
+    c.host = header_of(r.ask.headers, "host") ?? ""
+    c.target = r.ask.target.clone()
+    c.began = now_ms()
     match decide(w, c.visitor, r.ask) {
         .Say { reply } => {
             // They wait for a word before they send: this is it, and the body never comes.
@@ -239,7 +280,7 @@ priv fn begin(w: World, mut c: Conn, id: u64, r: Request) needs { Floor, std.sys
 }
 
 /// The rest of a body that has to be looked at first.
-priv fn gather(w: World, mut c: Conn, id: u64) -> bool needs { Floor, std.sys.Net } {
+priv fn gather(w: World, mut c: Conn, id: u64) -> bool needs { Floor, std.sys.Net, std.sys.Clock } {
     let .Some(go) = c.go.clone() else { c.gone = true; return true }
     let check = go.check ?? Check {}
     let had = c.held.len()
@@ -274,16 +315,18 @@ priv fn onward(mut c: Conn) -> bool {
 }
 
 /// Puts the head of the answer in front of what goes to the visitor.
-priv fn head_out(mut c: Conn, a: Answer) {
+priv fn head_out(mut c: Conn, a: Answer) needs { std.sys.Clock } {
     let .Some(go) = c.go.clone() else { return }
+    noted(mut c, a.status)
     c.up.headed = true
     c.up.body = body_of(a, go.method)
     push_status(mut c.tx, a.status)
-    let headers = end_to_end(a.headers)
+    let headers = varies(end_to_end(a.headers), a.status, a.length)
     for h in go.edge { set(mut headers, h.name, h.value) }
     if go.cors is .Some(_) { headers = [h.clone() for h in headers if !h.name.starts_with("access-control-allow-")] }
     for h in headers { push_header(mut c.tx, h.name, h.value) }
     for h in cors_headers(go.cors) { push_header(mut c.tx, h.name, h.value) }
+    if header_of(headers, "date") is .None { push_header(mut c.tx, "date", http.format_date(std.sys.Clock.wall())) }
     if a.length is .Some(n) && !a.chunked { push_header(mut c.tx, "content-length", "$n") }
     else if c.up.body.framing is .None { if a.status != 204 && a.status != 304 && go.method != "HEAD" { push_header(mut c.tx, "content-length", "0") } }
     else if c.old { c.keep = false }
@@ -305,7 +348,7 @@ priv fn open_tunnel(mut c: Conn, a: Answer) {
 }
 
 /// An error of another layer of the Hero, for somebody with a browser.
-priv fn page_of(w: World, mut c: Conn, a: Answer) needs { std.sys.Net } {
+priv fn page_of(w: World, mut c: Conn, a: Answer) needs { std.sys.Net, std.sys.Clock } {
     let .Some(go) = c.go.clone() else { return }
     let text = latin(c.held.view_of())
     let t: Option<Trouble> = try std.json.decode<Trouble>(text)
@@ -320,8 +363,24 @@ priv fn page_of(w: World, mut c: Conn, a: Answer) needs { std.sys.Net } {
     reply_with(mut c, r, go.method == "HEAD")
 }
 
+/// Text that is all there, for who can read it packed. Only short ones: the loop does nothing else meanwhile.
+priv const MOST_PACKED: u64 = 131_072
+
+priv fn packs(c: Conn, a: Answer) -> bool {
+    let .Some(go) = c.go.clone() else { return false }
+    let .Some(n) = a.length else { return false }
+    !a.chunked && n <= MOST_PACKED && go.method == "GET" && worth_it(go.headers, a.headers, a.status, n)
+}
+
+priv fn packed_out(mut c: Conn, a: Answer) needs { std.sys.Net, std.sys.Clock } {
+    let small = gzip(c.held.view_of())
+    head_out(mut c, Answer { headers: as_gzip(a.headers), length: .Some(small.len()), ..a.clone() })
+    c.tx.push_bytes(small)
+    over(mut c)
+}
+
 /// What came of the answer.
-priv fn homeward(w: World, mut c: Conn) -> bool needs { std.sys.Net } {
+priv fn homeward(w: World, mut c: Conn) -> bool needs { std.sys.Net, std.sys.Clock } {
     if !c.up.headed && c.up.holding is .None {
         let had = c.up.rx.len()
         let got = take_answer(mut c.up.rx) catch { _ => { failed(w, mut c); return true } }
@@ -338,11 +397,21 @@ priv fn homeward(w: World, mut c: Conn) -> bool needs { std.sys.Net } {
             c.up.body = body_of(a, "GET")
             c.up.holding = .Some(a)
             c.held.clear()
+        } else if packs(c, a) {
+            c.up.body = body_of(a, "GET")
+            c.up.squeeze = true
+            c.up.holding = .Some(a)
+            c.held.clear()
         } else { head_out(mut c, a) }
     }
     if c.up.holding is .Some(a) {
         let had = c.held.len()
         c.up.body.take(mut c.up.rx, mut c.held) catch { _ => { failed(w, mut c); return true } }
+        if c.up.squeeze {
+            if c.up.body.is_done() { packed_out(mut c, a.clone()); return true }
+            if c.up.ended { failed(w, mut c); return true }
+            return c.held.len() != had
+        }
         if c.up.body.is_done() || c.up.ended || c.held.len() > MAX_HEAD { page_of(w, mut c, a.clone()); return true }
         return c.held.len() != had
     }
@@ -369,7 +438,7 @@ priv fn tunnel(mut c: Conn) -> bool {
 }
 
 /// One step with what is in the buffers. Whether anything changed.
-priv fn step(w: World, mut c: Conn, id: u64) -> bool needs { Floor, std.sys.Net, std.sys.Stdio } {
+priv fn step(w: World, mut c: Conn, id: u64) -> bool needs { Floor, std.sys.Net, std.sys.Stdio, std.sys.Clock } {
     match c.phase {
         .Head => {
             if c.tx.len() >= FULL { return false }
@@ -395,7 +464,7 @@ priv fn step(w: World, mut c: Conn, id: u64) -> bool needs { Floor, std.sys.Net,
 }
 
 /// Moves all that can be moved now, for a while: others wait too.
-priv fn pump(w: World, mut c: Conn, id: u64, now: u64) needs { Floor, std.sys.Net, std.sys.Stdio } {
+priv fn pump(w: World, mut c: Conn, id: u64, now: u64) needs { Floor, std.sys.Net, std.sys.Stdio, std.sys.Clock } {
     for _ in 0..32 {
         let moved = false
         match send(c.raw, mut c.tx) { .Some => moved = true, .End => { c.gone = true }, .Nothing => () }
@@ -429,7 +498,7 @@ priv fn pump(w: World, mut c: Conn, id: u64, now: u64) needs { Floor, std.sys.Ne
 priv fn Conn.shut_down(c: Conn) -> bool { c.phase == .Last && c.scan == 1 }
 
 /// Too long nothing: what to do about it depends on who has to move.
-priv fn tired(w: World, mut c: Conn, now: u64) needs { std.sys.Net } {
+priv fn tired(w: World, mut c: Conn, now: u64) needs { std.sys.Net, std.sys.Clock } {
     let quiet = if now > c.since { now - c.since } else { 0 }
     match c.phase {
         .Head => if quiet > (if c.rx.is_empty() { IDLE } else { HEAD_WITHIN }) { c.gone = true },
@@ -473,17 +542,24 @@ priv fn look(mut p: std.sys.Poller, mut c: Conn, id: u64) needs { std.sys.Poll }
     c.up_eye = eye(mut p, c.up.raw, token(id, 1), c.up_eye, up)
 }
 
-priv fn tend_one(w: World, mut p: std.sys.Poller, mut conns: Map<u64, Conn>, id: u64, move c: Conn, now: u64) needs { Floor, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+priv fn tend_one(w: World, mut p: std.sys.Poller, mut conns: Map<u64, Conn>, id: u64, move c: Conn, now: u64) needs { Floor, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Clock } {
     pump(w, mut c, id, now)
+    if !c.note.is_empty() {
+        if Floor.may_say(now / 1000) { std.sys.Stdio.eprintln(std.text.trim(c.note)) }
+        c.note = ""
+    }
     if c.gone { close(c.up.raw); close(c.raw); return }
     look(mut p, mut c, id)
     conns.insert(id, move c)
 }
 
 /// Until it is cancelled. `first` is what the proxy knows when it begins.
-pub fn relay(first: World, mut p: std.sys.Poller, stop: std.tasks.CancelToken)
-    needs { Floor, Line, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError }
+pub fn relay(first: World, ear: i32)
+    needs { Floor, Line, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError }
 {
+    let p = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut p) ?? () }
+    let _ = eye(mut p, ear, token(0, 3), 0, 1)
     let w = first.clone()
     let ears: Map<u64, Ear> = Map.new()
     let conns: Map<u64, Conn> = Map.new()
@@ -496,9 +572,10 @@ pub fn relay(first: World, mut p: std.sys.Poller, stop: std.tasks.CancelToken)
     let last: u64 = 0
     let swept = now_ms()
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity(512)
-    while !stop.is_cancelled() {
+    while !Floor.is_over() {
         let _ = std.sys.Poll.wait(mut p, mut events, .Some(500_000_000))?
         let now = now_ms()
+        hush(ear)
         while Floor.next_order() is .Some(o) {
             match o {
                 .World { world } => w = world.clone(),
@@ -526,6 +603,7 @@ pub fn relay(first: World, mut p: std.sys.Poller, stop: std.tasks.CancelToken)
         for e in events {
             let id = e.token.raw / 4
             let side = e.token.raw % 4
+            if side == 3 { continue }
             if side == 2 {
                 let .Some(ear) = ears.get_view(id) else { continue }
                 let (raw, fronted) = (ear.raw, ear.fronted)

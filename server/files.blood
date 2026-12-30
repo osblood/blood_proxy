@@ -83,6 +83,7 @@ priv fn one_file(path: str, home: str, go: Go, given: Out) needs { std.sys.Net, 
     let headers: Vec<Header> = [head("content-type", std.mime.from_path(path) ?? "application/octet-stream"), head("accept-ranges", "bytes"), when]
     let range = header_of(go.headers, "range")
     let (from_path, size, packed) = (path.clone(), st.len, false)
+    headers = varies(headers, 200, .Some(st.len))
     if range is .None {
         // Somebody packed it already, better than we would in a hurry.
         for (end, name) in [(".br", "br"), (".gz", "gzip")] {
@@ -94,7 +95,6 @@ priv fn one_file(path: str, home: str, go: Go, given: Out) needs { std.sys.Net, 
                 size = x.len
                 packed = true
                 headers.push(head("content-encoding", name))
-                headers.push(head("vary", "accept-encoding"))
             }
         }
     }
@@ -118,6 +118,7 @@ priv fn one_file(path: str, home: str, go: Go, given: Out) needs { std.sys.Net, 
         .Piece { from, to } => { headers.push(head("content-range", "bytes $from-${to - 1}/$size")); (206, from, to) },
         .Never => { headers.push(head("content-range", "bytes */$size")); (416, 0, 0) },
     }
+    if status == 416 { headers = [h.clone() for h in headers if h.name != "content-type"] }
     if !o.begin(status, headers, .Some(to - from)) || o.silent { return }
     let at = from
     let part = std.bytes.Bytes.new()

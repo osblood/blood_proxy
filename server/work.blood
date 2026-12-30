@@ -67,6 +67,11 @@ priv fn act(job: Job, go: Go, raw: i32) -> bool needs { Behind, Talks, Line, std
             if status == 404 { r.headers.push(head("x-hero-error", "not_api_path")) }
             let _ = o.reply(r)
         },
+        .Health => {
+            let router = ask_router("GET", "/health", "", 2000)
+            let ok = router is .Some(h) && h.status == 200
+            let _ = o.reply(json(200, "{\"status\":\"ok\",\"service\":\"hero_proxy\",\"version\":\"$VERSION\",\"commit\":\"$COMMIT\",\"router_healthy\":$ok}"))
+        },
         .Home => {
             let all = [Shown { name: s.clone(), link: "/$LOCAL/$s/ui/" } for s in services_with("ui")]
             let _ = o.reply(html(200, list_page("Hero Proxy", "Services with pages on this machine:", "No running service has pages right now.", all)))
@@ -113,7 +118,7 @@ priv fn bridge(host: str, port: u16, raw: i32) needs { Line, std.sys.Net, std.sy
         let cfg = tls.ClientConfig { server_name: name, roots: trust()?, alpn: ["http/1.1"] }
         let now = std.sys.Clock.wall()
         let ms = std.sys.Clock.now() / 1_000_000
-        let hs = tls.io.Handshake.client(move cfg, std.os.from_raw(there), seed()?, now, ms, 10_000)
+        let hs = tls.io.Handshake.client(move cfg, std.os.from_raw(there), chance()?, now, ms, 10_000)
         let s = http.Socket.handshake(move hs, std.sys.Clock.now() + 10_000_000_000)?
         both_ways(mut s, there, raw)
         s.close_before(std.sys.Clock.now() + 1_000_000_000)
@@ -123,7 +128,7 @@ priv fn bridge(host: str, port: u16, raw: i32) needs { Line, std.sys.Net, std.sy
     }
 }
 
-priv fn seed() -> [u8; 32] needs { std.sys.Random } fails { std.os.Errno } {
+priv fn chance() -> [u8; 32] needs { std.sys.Random } fails { std.os.Errno } {
     let out = [0u8; 32]
     let some = std.sys.Random.bytes(32)?
     for i in 0..32 { out[i] = some[i] }
@@ -232,7 +237,7 @@ priv fn http_call(hero: str, name: str, path: str, go: Go, given: Out) needs { B
             return
         }
         let length: Option<u64> = if o.silent { said } else if whole { .Some(r.body.bytes.len()) } else { .None }
-        if !o.begin(status, headers, length) || o.silent { return }
+        if !o.begin(status, varies(headers, status, length), length) || o.silent { return }
         if !o.write(r.body.bytes) { return }
         if r.more is .Some(more) {
             let at = r.body.bytes.len()

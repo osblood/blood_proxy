@@ -1,0 +1,72 @@
+/// The doors that every Hero has at first: short names under `.localhost`, for the programs on this machine.
+namespace proxy
+
+priv enum Way { Mount, All }
+
+priv struct Short { priv name: str, priv root: str, priv way: Way = .Mount }
+
+priv const SHORT: [(str, str); 37] = [
+    ("admin", "/hero_router/ui"), ("agent0", "/hero_agent/web"), ("aibroker0", "/hero_broker_ai/admin"), ("business", "/hero_business/ui"),
+    ("codescalers0", "/hero_codescalers/admin"), ("components", "/hero_ui/ui"), ("db", "/hero_db/ui"), ("db0", "/hero_db/admin"),
+    ("desktop", "/hero_desktop/ui"), ("doc_generator0", "/hero_doc_generator/admin"), ("education", "/education/ui"), ("edutribe", "/edutribe/ui"),
+    ("embedder_provider0", "/hero_provider_embedder/admin"), ("foundry0", "/hero_foundry/admin"), ("geomind0", "/geomind_simulator/web"),
+    ("granite0", "/granite_simulator/web"), ("hetzner", "/hero_hetzner/ui"), ("indexer", "/hero_indexer/ui"), ("indexer0", "/hero_indexer/admin"),
+    ("kimi0", "/hero_kimi/web"), ("livekit", "/hero_livekit/ui"), ("livekit0", "/hero_livekit/web"), ("office", "/hero_office/ui"),
+    ("office0", "/hero_office/web"), ("orchestrator0", "/hero_orchestrator/admin"), ("os", "/hero_os/ui"), ("planner0", "/hero_planner/web"),
+    ("proc0", "/hero_proc/admin"), ("router", "/hero_router/ui"), ("router0", "/hero_router/admin"), ("service0", "/hero_service/web"),
+    ("shrimp0", "/hero_shrimp/web"), ("slides", "/hero_slides/ui"), ("ui", "/hero_ui/ui"), ("vast", "/hero_vast/ui"),
+    ("voice0", "/hero_voice/web"), ("whiteboard0", "/hero_whiteboard/web"),
+]
+
+priv const NOTES: str = "a door every Hero has at first"
+
+priv fn to_router(domain: str, root: Option<str>, how: proxy.proxy.DoorRewrite) -> proxy.proxy.DomainRoute {
+    proxy.proxy.DomainRoute {
+        domain: domain.clone(), target_type: .RouterUi, target: "unix:$ROUTER",
+        strip_prefix: if root is .Some(r) && r.starts_with("/") { .Some("/$LOCAL$r") } else { root.clone() }, rewrite: .Some(how),
+        https_redirect: false, auth_mode: .None, browse: false, enabled: true, priority: 100, notes: .Some(NOTES.clone()),
+    }
+}
+
+priv fn elsewhere(domain: str, to: str) -> proxy.proxy.DomainRoute {
+    proxy.proxy.DomainRoute {
+        domain: domain.clone(), target_type: .Redirect, target: to.clone(),
+        https_redirect: false, auth_mode: .None, browse: false, enabled: true, priority: 100, notes: .Some(NOTES.clone()),
+    }
+}
+
+pub fn default_doors() -> Vec<proxy.proxy.DomainRoute> {
+    let all: Vec<proxy.proxy.DomainRoute> = [to_router("$n.localhost", .Some(root.clone()), .Mount) for (n, root) in SHORT]
+    all.push(proxy.proxy.DomainRoute { home_path: .Some("/home"), ..to_router("localhost", .Some("/hero_ui/ui"), .Mount) })
+    all.push(proxy.proxy.DomainRoute { home_path: .Some("/local/hero_builder"), ..to_router("rust-builder.localhost", .Some("/hero_ui/ui"), .Mount) })
+    all.push(to_router("code.localhost", .Some("/hero_code/ui"), .MountAll))
+    all.push(to_router("code0.localhost", .Some("/hero_code/web"), .MountAll))
+    all.push(to_router("admin0.localhost", .Some("admin"), .Segment))
+    all.push(to_router("api.localhost", .None, .Api))
+    all.push(elsewhere("geomind.localhost", "http://admin.localhost:8080/local/geomind_simulator/ui/"))
+    all.push(elsewhere("voice_provider0.localhost", "http://admin.localhost:8080/local/hero_provider_voice/ui/"))
+    all
+}
+
+/// Where a Hero is found on its own machine.
+pub const GATEWAY: str = "[::]:8080"
+
+/// On the first start only: what an operator took away stays away. `alone`: no other proxy has the port.
+pub fn seed(alone: bool) needs { sql.Db, store.Place, std.sys.Clock, std.sys.Stdio } fails { rpcbin.Fault } {
+    if !store.all<proxy.proxy.DomainRoute>()?.is_empty() || !store.all<proxy.proxy.Listener>()?.is_empty() { return }
+    for d in default_doors() { let _ = store.set(d)? }
+    let _ = store.set(proxy.proxy.Listener { address: GATEWAY.clone(), enabled: true, auto_start: alone, notes: .Some("where this Hero is found on its own machine"), tls_terminated_upstream: false })?
+    std.sys.Stdio.eprintln("first start: ${default_doors().len()} doors, and a listener at $GATEWAY${if alone { "" } else { " that does not start by itself, as hero_proxy is here too" }}")
+}
+
+test "every door that we give is one that we take" {
+    for d in default_doors() {
+        let why: str = try { let _ = checked(d)?; "" } catch { Wrong { why } => why.clone() }
+        assert "${d.domain}: $why" == "${d.domain}: "
+    }
+}
+
+test "no name twice" {
+    let names: Set<str> = Set.new()
+    for d in default_doors() { assert names.insert(d.domain.clone()) }
+}

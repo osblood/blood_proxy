@@ -34,6 +34,16 @@ pub fn is_text(kind: str) -> bool {
         || is_one_of(["application/json", "application/javascript", "application/xml", "application/wasm", "application/x-javascript", "application/manifest+json", "application/toml", "application/yaml", "font/ttf", "font/otf"], k)
 }
 
+/// What somebody else asks can get another answer: a cache in between has to know.
+pub fn varies(headers: Vec<Header>, status: u16, len: Option<u64>) -> Vec<Header> {
+    let out = headers.clone()
+    if status != 200 || !is_text(header_of(headers, "content-type") ?? "") { return out }
+    if len is .Some(n) && n < LEAST { return out }
+    for h in headers { if h.name == "vary" && has_word(h.value, "accept-encoding") { return out } }
+    out.push(head("vary", "accept-encoding"))
+    out
+}
+
 /// The headers of the same answer in gzip. A tag that promised the same bytes only promises the same content now.
 pub fn as_gzip(headers: Vec<Header>) -> Vec<Header> {
     let out: Vec<Header> = []
@@ -43,8 +53,7 @@ pub fn as_gzip(headers: Vec<Header>) -> Vec<Header> {
         out.push(h.clone())
     }
     out.push(head("content-encoding", "gzip"))
-    out.push(head("vary", "accept-encoding"))
-    out
+    varies(out, 200, .None)
 }
 
 pub fn gzip(body: [u8]) -> Vec<u8> { std.compress.gzip.compress_level(body, 1) }
