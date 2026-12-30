@@ -1,0 +1,170 @@
+/// The files of a folder, for a door of the type `dir`.
+namespace proxy
+
+priv const PIECE_OF_FILE: u64 = 262_144
+priv const MOST_SQUEEZED: u64 = 8_388_608
+
+/// What of a file is asked for.
+@derive(std.Eq, std.Show)
+pub enum Cut { Whole, Piece { from: u64, to: u64 }, Never }
+
+/// Reads `Range`. More than one range, or what we cannot read: the whole file, as the standard allows.
+pub fn cut_of(range: Option<str>, size: u64) -> Cut {
+    let .Some(r) = range else { return .Whole }
+    let t = std.text.trim(r)
+    if !t.starts_with("bytes=") || t.contains(",") { return .Whole }
+    let both = t[6..t.len()].clone().split("-")
+    if both.len() != 2 { return .Whole }
+    let a: Option<u64> = try std.num.parse_u64(both[0])
+    let b: Option<u64> = try std.num.parse_u64(both[1])
+    let (from, to) = if a is .Some(x) {
+        if b is .Some(y) { if y < x { return .Whole }; (x, if y >= size { size } else { y + 1 }) } else if both[1].is_empty() { (x, size) } else { return .Whole }
+    } else if both[0].is_empty() && b is .Some(n) { (if n >= size { 0u64 } else { size - n }, size) } else { return .Whole }
+    if from < to { .Piece { from, to } } else { .Never }
+}
+
+/// The names in a path of the web, or None when it could lead out of the folder.
+pub fn names_in(path: str) -> Option<Vec<str>> {
+    let .Some(p) = unescaped(path) else { return .None }
+    let out: Vec<str> = []
+    for s in p.split("/") {
+        if s.is_empty() { continue }
+        if s == "." || s == ".." || s.contains("\\") || s.contains("\0") { return .None }
+        out.push(s.clone())
+    }
+    .Some(out)
+}
+
+pub fn is_inside(root: str, path: str) -> bool { path == root || root == "/" || path.starts_with("$root/") }
+
+priv fn not_there(o: Out) needs { std.sys.Net } { let _ = o.reply(plain(404, "Not found")) }
+
+priv fn is_kind(path: str, k: std.sys.FileKind) -> bool needs { std.sys.Fs } {
+    let s: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+    if s is .Some(x) { x.kind == k } else { false }
+}
+
+pub fn files(root: str, path: str, browse: bool, go: Go, o: Out) needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let .Some(names) = names_in(path) else { return not_there(o) }
+    let home = std.sys.Fs.resolve(root) catch { _ => return not_there(o) }
+    let at = home.clone()
+    for n in names { at = std.path.join(at, n) }
+    let real = std.sys.Fs.resolve(at) catch { _ => return not_there(o) }
+    if !is_inside(home, real) { return not_there(o) }
+    if go.method != "GET" && go.method != "HEAD" {
+        let _ = o.reply(Reply { status: 405, headers: [head("allow", "GET, HEAD")] })
+        return
+    }
+    if is_kind(real, .Dir) {
+        if !path.ends_with("/") { let _ = o.reply(Reply { status: 307, headers: [head("location", with_query("${go.path}/", go.query))] }); return }
+        let index = std.sys.Fs.resolve("$real/index.html") catch { _ => "" }
+        if !index.is_empty() && is_inside(home, index) && is_kind(index, .File) { return one_file(index, home, go, o) }
+        if browse { return folder_page(real, path, o) }
+        return not_there(o)
+    }
+    if path.ends_with("/") || !is_kind(real, .File) { return not_there(o) }
+    one_file(real, home, go, o)
+}
+
+priv fn time_of(all: Vec<Header>, name: str, now: std.time.Timestamp) -> Option<i64> {
+    let .Some(v) = header_of(all, name) else { return .None }
+    let .Some(t) = http.parse_date_at(v, now) else { return .None }
+    .Some(t.ns / 1_000_000_000)
+}
+
+priv fn one_file(path: str, home: str, go: Go, given: Out) needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let o = given.clone()
+    let st = std.sys.Fs.stat(path) catch { _ => return not_there(o) }
+    let changed = st.modified.ns / 1_000_000_000
+    let now = std.sys.Clock.wall()
+    if time_of(go.headers, "if-unmodified-since", now) is .Some(t) && changed > t { let _ = o.reply(empty(412)); return }
+    let when = head("last-modified", http.format_date(st.modified))
+    if time_of(go.headers, "if-modified-since", now) is .Some(t) && changed <= t { let _ = o.reply(Reply { status: 304, headers: [when] }); return }
+    let headers: Vec<Header> = [head("content-type", std.mime.from_path(path) ?? "application/octet-stream"), head("accept-ranges", "bytes"), when]
+    let range = header_of(go.headers, "range")
+    let (from_path, size, packed) = (path.clone(), st.len, false)
+    if range is .None {
+        // Somebody packed it already, better than we would in a hurry.
+        for (end, name) in [(".br", "br"), (".gz", "gzip")] {
+            if packed || !takes(header_of(go.headers, "accept-encoding") ?? "", name) { continue }
+            let p = std.sys.Fs.resolve("$path$end") catch { _ => continue }
+            let s: Option<std.sys.Stat> = try std.sys.Fs.stat(p)
+            if s is .Some(x) && x.kind == .File && is_inside(home, p) {
+                from_path = p
+                size = x.len
+                packed = true
+                headers.push(head("content-encoding", name))
+                headers.push(head("vary", "accept-encoding"))
+            }
+        }
+    }
+    let fd = std.sys.Fs.open(from_path, .Read) catch { _ => return not_there(o) }
+    defer { std.sys.Fs.close(move fd) ?? () }
+    if !packed && range is .None && !o.silent && size <= MOST_SQUEEZED && worth_it(go.headers, headers, 200, size) {
+        let all = std.bytes.Bytes.new()
+        while all.len() < size {
+            let n = std.sys.Fs.read_at(fd, all.len(), size - all.len(), mut all) catch { _ => return }
+            if n == 0 { break }
+        }
+        let small = gzip(all.view_of())
+        if o.begin(200, as_gzip(headers), .Some(small.len())) { let _ = o.write(small) }
+        return
+    }
+    let cut = cut_of(range, size)
+    // A part of another version is of no use.
+    if header_of(go.headers, "if-range") is .Some(_) && time_of(go.headers, "if-range", now) != .Some(changed) { cut = .Whole }
+    let (status, from, to): (u16, u64, u64) = match cut {
+        .Whole => (200, 0, size),
+        .Piece { from, to } => { headers.push(head("content-range", "bytes $from-${to - 1}/$size")); (206, from, to) },
+        .Never => { headers.push(head("content-range", "bytes */$size")); (416, 0, 0) },
+    }
+    if !o.begin(status, headers, .Some(to - from)) || o.silent { return }
+    let at = from
+    let part = std.bytes.Bytes.new()
+    while at < to {
+        part.clear()
+        let want = if to - at < PIECE_OF_FILE { to - at } else { PIECE_OF_FILE }
+        // Shorter than we said: the visitor sees that it broke off, for the length is not reached.
+        let n = std.sys.Fs.read_at(fd, at, want, mut part) catch { _ => return }
+        if n == 0 || !o.write(part.view_of()) { return }
+        at += n
+    }
+}
+
+priv fn folder_page(dir: str, path: str, o: Out) needs { std.sys.Net, std.sys.Fs } {
+    let all = std.sys.Fs.list(dir) catch { _ => return not_there(o) }
+    let (dirs, plain_ones): (Vec<str>, Vec<str>) = ([], [])
+    for e in all {
+        if e.name.starts_with(".") { continue }
+        if e.kind == .Dir { dirs.push(e.name.clone()) } else { plain_ones.push(e.name.clone()) }
+    }
+    dirs.sort()
+    plain_ones.sort()
+    let title = escape(unescaped(path) ?? path)
+    let s = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Index of $title</title><style>:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;margin:2rem}a{text-decoration:none}li{margin:.2rem 0}</style></head><body><h1>Index of $title</h1><ul>"
+    if path != "/" && !path.is_empty() { s.push("<li><a href=\"../\">../</a></li>") }
+    for d in dirs { s.push("<li><a href=\"./${escaped(d)}/\">${escape(d)}/</a></li>") }
+    for f in plain_ones { s.push("<li><a href=\"./${escaped(f)}\">${escape(f)}</a></li>") }
+    s.push("</ul></body></html>")
+    let _ = o.reply(html(200, s))
+}
+
+test "a part of a file" {
+    assert cut_of(.None, 100) == .Whole
+    assert cut_of(.Some("bytes=0-9"), 100) == .Piece { from: 0, to: 10 }
+    assert cut_of(.Some("bytes=90-500"), 100) == .Piece { from: 90, to: 100 }
+    assert cut_of(.Some("bytes=95-"), 100) == .Piece { from: 95, to: 100 }
+    assert cut_of(.Some("bytes=-5"), 100) == .Piece { from: 95, to: 100 }
+    assert cut_of(.Some("bytes=-500"), 100) == .Piece { from: 0, to: 100 }
+    assert cut_of(.Some("bytes=100-"), 100) == .Never
+    assert cut_of(.Some("bytes=9-2"), 100) == .Whole
+    assert cut_of(.Some("bytes=0-1,4-5"), 100) == .Whole
+    assert cut_of(.Some("lines=1-2"), 100) == .Whole
+}
+
+test "no path leads out of the folder" {
+    assert names_in("/a/b%20c/") == .Some(["a", "b c"])
+    for bad in ["/../x", "/a/%2e%2e/x", "/a/..%2fx", "/a%5cb", "/a%00", "/%zz"] { assert names_in(bad) is .None }
+    assert is_inside("/srv/www", "/srv/www/a") && is_inside("/srv/www", "/srv/www")
+    assert !is_inside("/srv/www", "/srv/www2/a")
+}

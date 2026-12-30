@@ -9,3 +9,7 @@ happ-check: ## Check the screens against the service that runs here (first: make
 	@scripts/happ_check.sh
 contract-ids: gen ## Say which method ids differ from those of ../hero_proxy
 	@scripts/contract_ids.sh
+
+.PHONY: vfs
+vfs: ## Make lib/vfs again from the contract that every service with files has
+	@../blood_oschema/target/bin/oschema gen ../hero_lib_osis/services/vfs/oschemas vfs lib/vfs vfs && rm -f lib/vfs/vfs_live.blood

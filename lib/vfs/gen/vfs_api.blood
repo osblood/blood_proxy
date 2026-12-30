@@ -1,0 +1,403 @@
+/// oschema 7
+/// Written by `oschema` from the schema of `vfs`. Do not edit: it is written again.
+// ab814aca8495a783 vfs_list
+// b458986549cf2d0c vfs_get
+// f0289e41a4072065 dir_list
+// bd24f3ab9ff33fbc entry_get
+// 09bcb44146d50f17 file_read
+// c32e8d552ff014ba file_put
+// 8f7126234a6886f2 upload_open
+// 79edff3800204a02 upload_write
+// 49cb2baa349abde0 upload_commit
+// 063bb09832c4d616 upload_abort
+// 238bc80137737606 dir_create
+// 790cef81dfdbcb73 path_move
+// 07098a0cca48ad26 path_copy
+// 062e45dfd71f5529 path_delete
+// 457c5cd0140c928d lock_take
+// 149b7beb46e4acb9 lock_renew
+// 0ced179e8a20c06e lock_release
+// 4375c7e6e0c026c0 file_blocks
+// f0ef562c411fc7f2 upload_blocks
+// a03be2375f7f31ec change_list
+namespace vfs.vfs
+
+/// vfs: types of the virtual file system interface, the same in every service
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum VfsFeature {
+    Write,
+    Blocks,
+    Changes,
+}
+
+/// One file system of this service. A service can have many.
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsInfo {
+    /// stable; unique in this service
+    pub id: str,
+    /// folder name in a drive; unique for this caller
+    pub name: str,
+    pub description: std.Option<str> = .None,
+    /// for this caller; []=read only
+    pub features: std.Vec<VfsFeature> = [],
+    /// bytes
+    pub used: std.Option<u64> = .None,
+    /// bytes; ?=not known
+    pub free: std.Option<u64> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsPage {
+    pub items: std.Vec<VfsInfo> = [],
+    /// give as `after`; ?=last page
+    pub next: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum VfsKind {
+    File,
+    Dir,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsEntry {
+    /// one name, no path; ""=root
+    pub name: str = "",
+    pub kind: VfsKind,
+    /// bytes; dir=0
+    pub size: u64 = 0,
+    /// changes with the content; dir=""
+    pub etag: str = "",
+    pub modified: rpcbin.Time,
+    pub mime: std.Option<str> = .None,
+    /// this caller may change it
+    pub writable: bool = false,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsEntries {
+    /// max 1000
+    pub items: std.Vec<VfsEntry> = [],
+    /// give as `after`; ?=last page
+    pub next: std.Option<str> = .None,
+}
+
+/// What a change expects to find; else Changed or Locked
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsCheck {
+    /// version the change was made on
+    pub etag: std.Option<str> = .None,
+    /// true=only if nothing is there
+    pub absent: bool = false,
+    /// lock id the caller holds
+    pub lock: std.Option<str> = .None,
+}
+
+/// A file on its way in. Belongs to the caller, not to the session.
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsUpload {
+    pub id: str,
+    pub path: str,
+    /// bytes
+    pub received: u64 = 0,
+    /// moves on with each write
+    pub ends_at: rpcbin.Time,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsLock {
+    /// ""=held by somebody else
+    pub id: str = "",
+    pub path: str,
+    /// name to show
+    pub holder: str = "",
+    pub ends_at: rpcbin.Time,
+}
+
+/// vfs: blocks and changes, so only what is new travels
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsBlock {
+    /// BLAKE3 of the content, 32 bytes
+    pub id: rpcbin.Bin,
+    /// max 262144
+    pub size: u32 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsFileBlocks {
+    pub etag: str = "",
+    pub size: u64 = 0,
+    /// in order; max 10000
+    pub blocks: std.Vec<VfsBlock> = [],
+    /// offset to go on from; ?=last page
+    pub next: std.Option<u64> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsChange {
+    pub path: str,
+    pub gone: bool = false,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsChanges {
+    pub items: std.Vec<VfsChange> = [],
+    /// give as `since` next time
+    pub mark: str = "",
+    /// mark too old: read all again
+    pub reset: bool = false,
+}
+
+/// vfs: what the methods take. Paths are relative to the root: "a/b.txt"; ""=root; never "..", never a leading "/"
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsPath {
+    /// VfsInfo.id
+    pub vfs: str,
+    /// ""=root
+    pub path: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DirListReq {
+    pub vfs: str,
+    /// ""=root
+    pub path: str = "",
+    pub after: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct FileReadReq {
+    pub vfs: str,
+    pub path: str,
+    /// version being read; another one now: Changed
+    pub etag: str,
+    pub offset: u64 = 0,
+    /// max 1000000
+    pub size: u32 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct FilePutReq {
+    pub vfs: str,
+    pub path: str,
+    /// whole file, max 1000000 bytes
+    pub data: rpcbin.Bin,
+    pub check: VfsCheck,
+}
+
+/// Open an upload, or delete a path
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsChangeReq {
+    pub vfs: str,
+    pub path: str,
+    pub check: VfsCheck,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct UploadWriteReq {
+    pub upload: str,
+    pub offset: u64 = 0,
+    /// max 1000000 bytes
+    pub data: rpcbin.Bin,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct UploadCommitReq {
+    pub upload: str,
+    /// of the whole file
+    pub size: u64 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct UploadBlocksReq {
+    pub upload: str,
+    /// of the first block
+    pub offset: u64 = 0,
+    /// max 10000
+    pub blocks: std.Vec<VfsBlock> = [],
+}
+
+/// Move or copy, in one file system
+@derive(rpcbin.Wire, std.Json)
+pub struct VfsMoveReq {
+    pub vfs: str,
+    pub r#from: str,
+    pub to: str,
+    pub replace: bool = false,
+    /// of `from`
+    pub check: VfsCheck,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct LockTakeReq {
+    pub vfs: str,
+    pub path: str,
+    pub seconds: u32 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct LockRenewReq {
+    pub lock: str,
+    pub seconds: u32 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct FileBlocksReq {
+    pub vfs: str,
+    pub path: str,
+    pub etag: str,
+    pub offset: u64 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct ChangeListReq {
+    pub vfs: str,
+    /// VfsChanges.mark; ?=only a mark, no items
+    pub since: std.Option<str> = .None,
+}
+
+/// Not there, or not visible to this caller.
+@derive(rpcbin.Wire, std.Json)
+pub struct NotFound {
+    pub message: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct Forbidden {
+    pub message: str = "",
+}
+
+/// Another version, or something is there already.
+@derive(rpcbin.Wire, std.Json)
+pub struct Changed {
+    pub message: str = "",
+    /// version there now
+    pub etag: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct Locked {
+    pub message: str = "",
+    pub holder: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct NoSpace {
+    pub message: str = "",
+}
+
+/// Name, size or feature this file system does not take.
+@derive(rpcbin.Wire, std.Json)
+pub struct NotSupported {
+    pub message: str = "",
+}
+
+/// List the file systems of a service, and read them
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "vfs")
+pub service VfsApi {
+    /// only those this caller may see
+    @rpcbin.Op(reads: true)
+    fn vfs_list(after: std.Option<str>) -> VfsPage fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    @rpcbin.Op(errors: "error -32000 #0{\"error\"?:#1{\"message\":str,},}\n", reads: true)
+    fn vfs_get(vfs: str) -> VfsInfo fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    @rpcbin.Op(errors: "error -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n", reads: true)
+    fn dir_list(req: DirListReq) -> VfsEntries fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    @rpcbin.Op(errors: "error -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n", reads: true)
+    fn entry_get(req: VfsPath) -> VfsEntry fails { rpcbin.Fault }
+    /// shorter only at the end
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Changed.
+    @rpcbin.Op(errors: "error -32002 #0{\"error\"?:#1{\"etag\"?:str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n", reads: true)
+    fn file_read(req: FileReadReq) -> rpcbin.Bin fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Changed.
+    /// `rpcbin.declared(3, ..)`: Locked.
+    /// `rpcbin.declared(4, ..)`: NoSpace.
+    /// `rpcbin.declared(5, ..)`: NotSupported.
+    @rpcbin.Op(errors: "error -32005 #0{\"error\"?:#1{\"message\":str,},}\nerror -32004 #0{\"error\"?:#1{\"message\":str,},}\nerror -32003 #0{\"error\"?:#1{\"holder\":str,\"message\":str,},}\nerror -32002 #0{\"error\"?:#1{\"etag\"?:str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn file_put(req: FilePutReq) -> VfsEntry fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Changed.
+    /// `rpcbin.declared(3, ..)`: Locked.
+    /// `rpcbin.declared(4, ..)`: NoSpace.
+    /// `rpcbin.declared(5, ..)`: NotSupported.
+    @rpcbin.Op(errors: "error -32005 #0{\"error\"?:#1{\"message\":str,},}\nerror -32004 #0{\"error\"?:#1{\"message\":str,},}\nerror -32003 #0{\"error\"?:#1{\"holder\":str,\"message\":str,},}\nerror -32002 #0{\"error\"?:#1{\"etag\"?:str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn upload_open(req: VfsChangeReq) -> VfsUpload fails { rpcbin.Fault }
+    /// any order
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: NoSpace.
+    @rpcbin.Op(errors: "error -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn upload_write(req: UploadWriteReq) -> VfsUpload fails { rpcbin.Fault }
+    /// all or nothing; checks again
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Changed.
+    /// `rpcbin.declared(3, ..)`: Locked.
+    /// `rpcbin.declared(4, ..)`: NoSpace.
+    @rpcbin.Op(errors: "error -32004 #0{\"error\"?:#1{\"message\":str,},}\nerror -32003 #0{\"error\"?:#1{\"holder\":str,\"message\":str,},}\nerror -32002 #0{\"error\"?:#1{\"etag\"?:str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn upload_commit(req: UploadCommitReq) -> VfsEntry fails { rpcbin.Fault }
+    fn upload_abort(upload: str) -> bool fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Changed.
+    /// `rpcbin.declared(3, ..)`: NotSupported.
+    @rpcbin.Op(errors: "error -32003 #0{\"error\"?:#1{\"message\":str,},}\nerror -32002 #0{\"error\"?:#1{\"etag\"?:str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn dir_create(req: VfsPath) -> VfsEntry fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Changed.
+    /// `rpcbin.declared(3, ..)`: Locked.
+    /// `rpcbin.declared(4, ..)`: NotSupported.
+    @rpcbin.Op(errors: "error -32004 #0{\"error\"?:#1{\"message\":str,},}\nerror -32003 #0{\"error\"?:#1{\"holder\":str,\"message\":str,},}\nerror -32002 #0{\"error\"?:#1{\"etag\"?:str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn path_move(req: VfsMoveReq) -> VfsEntry fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Changed.
+    /// `rpcbin.declared(3, ..)`: Locked.
+    /// `rpcbin.declared(4, ..)`: NoSpace.
+    /// `rpcbin.declared(5, ..)`: NotSupported.
+    @rpcbin.Op(errors: "error -32005 #0{\"error\"?:#1{\"message\":str,},}\nerror -32004 #0{\"error\"?:#1{\"message\":str,},}\nerror -32003 #0{\"error\"?:#1{\"holder\":str,\"message\":str,},}\nerror -32002 #0{\"error\"?:#1{\"etag\"?:str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn path_copy(req: VfsMoveReq) -> VfsEntry fails { rpcbin.Fault }
+    /// dir: with all in it
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Changed.
+    /// `rpcbin.declared(3, ..)`: Locked.
+    @rpcbin.Op(errors: "error -32003 #0{\"error\"?:#1{\"holder\":str,\"message\":str,},}\nerror -32002 #0{\"error\"?:#1{\"etag\"?:str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn path_delete(req: VfsChangeReq) -> bool fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Locked.
+    @rpcbin.Op(errors: "error -32002 #0{\"error\"?:#1{\"holder\":str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn lock_take(req: LockTakeReq) -> VfsLock fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    @rpcbin.Op(errors: "error -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn lock_renew(req: LockRenewReq) -> VfsLock fails { rpcbin.Fault }
+    fn lock_release(lock: str) -> bool fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: Forbidden.
+    /// `rpcbin.declared(2, ..)`: Changed.
+    /// `rpcbin.declared(3, ..)`: NotSupported.
+    @rpcbin.Op(errors: "error -32003 #0{\"error\"?:#1{\"message\":str,},}\nerror -32002 #0{\"error\"?:#1{\"etag\"?:str,\"message\":str,},}\nerror -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n", reads: true)
+    fn file_blocks(req: FileBlocksReq) -> VfsFileBlocks fails { rpcbin.Fault }
+    /// those to send with upload_write
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: NotSupported.
+    @rpcbin.Op(errors: "error -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n")
+    fn upload_blocks(req: UploadBlocksReq) -> std.Vec<VfsBlock> fails { rpcbin.Fault }
+    /// `rpcbin.declared(0, ..)`: NotFound.
+    /// `rpcbin.declared(1, ..)`: NotSupported.
+    @rpcbin.Op(errors: "error -32001 #0{\"error\"?:#1{\"message\":str,},}\nerror -32000 #0{\"error\"?:#1{\"message\":str,},}\n", reads: true)
+    fn change_list(req: ChangeListReq) -> VfsChanges fails { rpcbin.Fault }
+}

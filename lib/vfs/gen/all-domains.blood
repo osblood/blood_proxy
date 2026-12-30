@@ -1,0 +1,24 @@
+/// oschema 7
+/// Written by `oschema`: the domains of this service as one list. Do not edit.
+namespace vfs
+
+/// The methods under the name the service runs under.
+pub fn rpc_methods(service: str) -> std.Vec<rpcbin.Method> {
+    let all: std.Vec<rpcbin.Method> = []
+    for m in vfs.vfs.VfsApi.Rpc.methods(service) { all.push(m.clone()) }
+    all
+}
+
+pub fn rpc_dispatch(index: u64, who: rpcbin.SessionInfo, params: std.Vec<u8>) -> std.Vec<u8>
+    needs { vfs.vfs.VfsApi } fails { rpcbin.Fault, rpcbin.Malformed }
+{
+    if index < 20 { return vfs.vfs.VfsApi.Rpc.dispatch(index, who, params)? }
+    rpcbin.no_method()?
+}
+
+pub fn rpc_follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow
+    needs { vfs.vfs.VfsApi } fails { rpcbin.Fault, rpcbin.Malformed }
+{
+    if index < 20 { return vfs.vfs.VfsApi.Rpc.follow(index, who, query)? }
+    rpcbin.no_stream()?
+}

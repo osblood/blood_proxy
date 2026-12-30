@@ -1,0 +1,5 @@
+/// The domain `vfs` of any service, for a caller: made from hero_lib_osis/services/vfs with `make vfs`.
+Package {
+    name: "vfs"
+    deps: [Dep { name: "rpcbin", source: .Path { path: "../rpcbin" }, caps: [.Fs, .Net, .Clock] }, Dep { name: "store", source: .Path { path: "../store" }, caps: [.Clock, .Fs, .Stdio] }]
+}

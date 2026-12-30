@@ -1,0 +1,53 @@
+/// The calls of the workers, each with an end: a service that hangs does not keep a worker.
+namespace proxy
+
+priv fn late() -> rpcbin.Fault { rpcbin.Fault { status: 8, code: -32058, text: "no answer in time" } }
+
+priv fn http_ask(p: rpcbin.Peer, q: webrpc.http.Request) -> webrpc.http.Response needs { std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(CALL_WITHIN)) {
+        provide { webrpc.http.HttpApi.Remote(p) } { webrpc.http.HttpApi.http_request(q)? }
+    } } catch { std.tasks.Timeout => fail late(), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+priv fn http_more(p: rpcbin.Peer, q: webrpc.http.BodyRead) -> webrpc.http.BodyPart needs { std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(CALL_WITHIN)) {
+        provide { webrpc.http.HttpApi.Remote(p) } { webrpc.http.HttpApi.http_read(q)? }
+    } } catch { std.tasks.Timeout => fail late(), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+priv fn http_give(p: rpcbin.Peer, q: webrpc.http.UploadPart) -> str needs { std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(CALL_WITHIN)) {
+        provide { webrpc.http.HttpApi.Remote(p) } { webrpc.http.HttpApi.http_upload(q)? }
+    } } catch { std.tasks.Timeout => fail late(), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+/// What a service keeps for us and we do not need any more.
+priv fn http_forget(p: rpcbin.Peer, id: str) needs { std.sys.Net, std.tasks.Tasks } {
+    try { with_timeout(std.time.millis(5000)) {
+        provide { webrpc.http.HttpApi.Remote(p) } { let _ = webrpc.http.HttpApi.http_drop(id) ?? false }
+    } } catch { std.tasks.Timeout => () }
+}
+
+priv fn vfs_all(p: rpcbin.Peer) -> Vec<vfs.vfs.VfsInfo> needs { std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(CALL_WITHIN)) {
+        provide { vfs.vfs.VfsApi.Remote(p) } { file_systems()? }
+    } } catch { std.tasks.Timeout => fail late(), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+priv fn vfs_entry(p: rpcbin.Peer, id: str, path: str) -> vfs.vfs.VfsEntry needs { std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(CALL_WITHIN)) {
+        provide { vfs.vfs.VfsApi.Remote(p) } { vfs.vfs.VfsApi.entry_get(vfs.vfs.VfsPath { vfs: id.clone(), path: path.clone() })? }
+    } } catch { std.tasks.Timeout => fail late(), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+priv fn vfs_inside(p: rpcbin.Peer, id: str, path: str) -> Vec<vfs.vfs.VfsEntry> needs { std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(CALL_WITHIN)) {
+        provide { vfs.vfs.VfsApi.Remote(p) } { entries(id, path)? }
+    } } catch { std.tasks.Timeout => fail late(), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+priv fn vfs_part(p: rpcbin.Peer, q: vfs.vfs.FileReadReq) -> rpcbin.Bin needs { std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(CALL_WITHIN)) {
+        provide { vfs.vfs.VfsApi.Remote(p) } { vfs.vfs.VfsApi.file_read(q)? }
+    } } catch { std.tasks.Timeout => fail late(), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}

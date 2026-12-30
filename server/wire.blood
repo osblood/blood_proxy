@@ -5,9 +5,9 @@ namespace proxy
 pub enum Framing { None, Length, Chunked, ToTheEnd }
 
 @derive(std.Copy, std.Eq)
-priv enum Phase { Size, Data, AfterData, Trailer, Done }
+priv enum Part { Size, Data, AfterData, Trailer, Done }
 
-pub struct Body { pub framing: Framing, pub left: u64 = 0, priv phase: Phase = .Size, priv trailer: u64 = 0 }
+pub struct Body { pub framing: Framing, pub left: u64 = 0, priv phase: Part = .Size, priv trailer: u64 = 0 }
 
 /// Not HTTP, or not something that everybody reads in the same way.
 pub struct Garbled {}

@@ -8,6 +8,7 @@ Package {
         Dep { name: "rpcbin" },
         Dep { name: "command_line" },
         Dep { name: "webrpc", caps: [.Clock, .Fs, .Net, .Random] },
+        Dep { name: "vfs", caps: [.Fs, .Net, .Clock, .Stdio] },
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] },
         Dep { name: "sql", source: .Blood, caps: [.Clock] },
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },

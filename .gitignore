@@ -1,4 +1,7 @@
 target/
 server/gen/
 server/stamp.blood
-/lib/
+# The shared libraries come from ../blood_lib with `make libs`. lib/vfs is ours.
+/lib/*
+!/lib/vfs/
+lib/vfs/gen/carried*

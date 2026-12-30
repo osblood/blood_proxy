@@ -1,0 +1,211 @@
+/// The files of a service that answers the domain vfs: to read, for a browser and for a program that mounts folders (WebDAV).
+namespace proxy
+
+priv const AT_A_TIME: u64 = 1_000_000
+priv const MAY: str = "OPTIONS, GET, HEAD, PROPFIND"
+
+/// The address of a path in a file system. `path` is as it is, not escaped.
+pub fn href(prefix: str, path: str, dir: bool) -> str {
+    let s = "$prefix/"
+    let first = true
+    for n in path.split("/") { if !first { s.push("/") }; s.push(escaped(n)); first = false }
+    if dir && !path.is_empty() { s.push("/") }
+    s
+}
+
+/// The status of the web for a refusal of the service.
+pub fn status_for(f: rpcbin.Fault) -> u16 {
+    if f.status == 1 {
+        return match f.code { -32000 => 404, -32001 => 403, -32002 => 412, -32003 => 423, -32004 => 507, -32005 => 501, _ => 502 }
+    }
+    match f.status { 3 => 401, 4 => 403, 6 => 400, 14 => 501, 8 => 503, 9 => 503, _ => 502 }
+}
+
+/// Names that a Mac and an office leave everywhere.
+pub fn is_litter(name: str) -> bool { name == ".DS_Store" || name.starts_with("._") || name.starts_with("~$") }
+
+priv fn date(t: rpcbin.Time) -> str { http.format_date(std.time.Timestamp { ns: t.secs * 1_000_000_000 }) }
+
+priv fn may_only_read(status: u16) -> Reply { Reply { status, headers: [head("dav", "1"), head("allow", MAY)] } }
+
+priv fn xml(status: u16, text: str) -> Reply { Reply { status, headers: [head("content-type", "application/xml; charset=utf-8")], body: "<?xml version=\"1.0\" encoding=\"utf-8\"?>$text" } }
+
+priv fn as_folder(name: str) -> vfs.vfs.VfsEntry { vfs.vfs.VfsEntry { name: name.clone(), kind: .Dir, modified: rpcbin.Time { secs: 0 } } }
+
+pub fn row(prefix: str, path: str, e: vfs.vfs.VfsEntry) -> str {
+    let what = if e.kind == .Dir { "<d:resourcetype><d:collection/></d:resourcetype>" }
+        else { "<d:resourcetype/><d:getcontentlength>${e.size}</d:getcontentlength><d:getetag>\"${escape(e.etag)}\"</d:getetag>" }
+    "<d:response><d:href>${href(prefix, path, e.kind == .Dir)}</d:href><d:propstat><d:prop>$what<d:getlastmodified>${date(e.modified)}</d:getlastmodified></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+}
+
+priv fn rows(all: str) -> Reply { xml(207, "<d:multistatus xmlns:d=\"DAV:\">$all</d:multistatus>") }
+
+/// `Depth`: whether with what is in it. None: without an end, which we do not do.
+priv fn is_deep(go: Go) -> Option<bool> { match header_of(go.headers, "depth") ?? "" { "0" => .Some(false), "1" => .Some(true), _ => .None } }
+
+priv fn endless() -> Reply { xml(403, "<d:error xmlns:d=\"DAV:\"><d:propfind-finite-depth/></d:error>") }
+
+@derive(std.Json)
+priv struct EntryLine { priv name: str, priv dir: bool, priv size: u64, priv etag: str, priv modified: i64 }
+
+/// A folder: a page, JSON or lines, as they like it.
+pub fn folder_of(own: str, all: Vec<vfs.vfs.VfsEntry>, accept: str) -> Reply {
+    let vary = head("vary", "accept")
+    if accept.contains("text/html") {
+        let s = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>${escape(own)}</title><meta name=\"viewport\" content=\"width=device-width\"><style>:root{color-scheme:light dark}body{font:15px system-ui;margin:2em}td{padding:.2em 1.5em .2em 0}</style></head><body><h1>${escape(own)}</h1><p><a href=\"../\">up</a></p><table><tr><th align=\"left\">Name</th><th align=\"left\">Bytes</th><th align=\"left\">Changed</th></tr>"
+        for e in all {
+            let dir = e.kind == .Dir
+            s.push("<tr><td><a href=\"${href(no_slash(own), e.name, dir)}\">${escape(e.name)}${if dir { "/" } else { "" }}</a></td><td>${if dir { "" } else { "${e.size}" }}</td><td>${date(e.modified)}</td></tr>")
+        }
+        s.push("</table></body></html>")
+        let r = html(200, s)
+        r.headers.push(vary)
+        return r
+    }
+    if accept.contains("application/json") {
+        let lines = [EntryLine { name: e.name.clone(), dir: e.kind == .Dir, size: e.size, etag: e.etag.clone(), modified: e.modified.secs } for e in all]
+        let r = json(200, std.json.encode(lines))
+        r.headers.push(vary)
+        return r
+    }
+    let s = ""
+    for e in all { s.push(e.name); if e.kind == .Dir { s.push("/") }; s.push("\n") }
+    let r = plain(200, s)
+    r.headers.push(vary)
+    r
+}
+
+priv fn file_systems() -> Vec<vfs.vfs.VfsInfo> needs { vfs.vfs.VfsApi } fails { rpcbin.Fault } {
+    let all: Vec<vfs.vfs.VfsInfo> = []
+    let after: Option<str> = .None
+    while true {
+        let page = vfs.vfs.VfsApi.vfs_list(after)?
+        for v in page.items { all.push(v.clone()) }
+        if page.next is .None { break }
+        after = page.next.clone()
+    }
+    all
+}
+
+priv fn entries(id: str, path: str) -> Vec<vfs.vfs.VfsEntry> needs { vfs.vfs.VfsApi } fails { rpcbin.Fault } {
+    let all: Vec<vfs.vfs.VfsEntry> = []
+    let after: Option<str> = .None
+    while true {
+        let page = vfs.vfs.VfsApi.dir_list(vfs.vfs.DirListReq { vfs: id.clone(), path: path.clone(), after })?
+        for e in page.items { if !is_litter(e.name) { all.push(e.clone()) } }
+        if page.next is .None { break }
+        after = page.next.clone()
+    }
+    all
+}
+
+pub fn vfs_call(hero: str, name: str, path: str, prefix: str, go: Go, o: Out) needs { Behind, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+    try {
+        try { vfs_once(hero, name, path, prefix, go, o)? } catch {
+            rpcbin.Fault { status, code, text, data } => {
+                let f = rpcbin.Fault { status, code, text, data }
+                if !is_unknown_session(f) { fail f }
+                Behind.forget(hero, name)
+                vfs_once(hero, name, path, prefix, go, o)?
+            },
+        }
+    } catch {
+        rpcbin.Fault { status, code, text, data } => {
+            // The service itself is not there: the loop makes the page of that.
+            if status == 8 || status == 9 { return nothing(text, "$hero/$name") }
+            let _ = o.reply(plain(status_for(rpcbin.Fault { status, code, text: text.clone(), data }), text))
+        },
+    }
+}
+
+/// It fails only before it has answered anything.
+priv fn vfs_once(hero: str, name: str, path: str, prefix: str, go: Go, given: Out) needs { Behind, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let o = given.clone()
+    let reads = go.method == "GET" || go.method == "HEAD"
+    if go.method == "OPTIONS" { let _ = o.reply(may_only_read(200)); return }
+    if !reads && go.method != "PROPFIND" { let _ = o.reply(may_only_read(405)); return }
+    let .Some(names) = names_in(path) else { let _ = o.reply(plain(400, "not an address")); return }
+    let accept = header_of(go.headers, "accept") ?? ""
+    let deep = is_deep(go)
+    if !reads && deep is .None { let _ = o.reply(endless()); return }
+    let peer = Behind.peer(hero, name)?
+    let all = vfs_all(peer)?
+    if names.is_empty() {
+        let shown = [as_folder(v.name) for v in all]
+        if reads { let _ = o.reply(folder_of("$prefix/", shown, accept)); return }
+        let s = row(prefix, "", as_folder(""))
+        if deep == .Some(true) { for e in shown { s.push(row(prefix, e.name, e)) } }
+        let _ = o.reply(rows(s))
+        return
+    }
+    let id: Option<str> = .None
+    for v in all { if v.name == names[0] { id = .Some(v.id.clone()) } }
+    let .Some(id) = id else { let _ = o.reply(plain(404, "no file system ${names[0]}")); return }
+    let own = "$prefix/${escaped(names[0])}"
+    let at = std.text.join(names.slice(1, names.len()), "/")
+    let e = vfs_entry(peer, id, at)?
+    if !reads {
+        let s = row(own, at, e)
+        if deep == .Some(true) && e.kind == .Dir {
+            let inside = vfs_inside(peer, id, at)?
+            for x in inside { s.push(row(own, if at.is_empty() { x.name.clone() } else { "$at/${x.name}" }, x)) }
+        }
+        let _ = o.reply(rows(s))
+        return
+    }
+    if e.kind == .Dir {
+        let inside = vfs_inside(peer, id, at)?
+        let _ = o.reply(folder_of(href(own, at, true), inside, accept))
+        return
+    }
+    let tag = "\"${e.etag}\""
+    let headers: Vec<Header> = [head("etag", tag), head("last-modified", date(e.modified)), head("accept-ranges", "bytes")]
+    if names_tag(header_of(go.headers, "if-none-match"), e.etag) { let _ = o.reply(Reply { status: 304, headers }); return }
+    let range = header_of(go.headers, "range")
+    if header_of(go.headers, "if-range") is .Some(_) && !names_tag(header_of(go.headers, "if-range"), e.etag) { range = .None }
+    let (status, from, to): (u16, u64, u64) = match cut_of(range, e.size) {
+        .Whole => (200, 0, e.size),
+        .Piece { from, to } => { headers.push(head("content-range", "bytes $from-${to - 1}/${e.size}")); (206, from, to) },
+        .Never => { headers.push(head("content-range", "bytes */${e.size}")); (416, 0, 0) },
+    }
+    headers.push(head("content-type", e.mime ?? "application/octet-stream"))
+    if !o.begin(status, headers, .Some(to - from)) || o.silent { return }
+    let pos = from
+    while pos < to {
+        let want = if to - pos < AT_A_TIME { to - pos } else { AT_A_TIME }
+        // Once begun, all we can do is to end before the length: then they know that it broke off.
+        let part = vfs_part(peer, vfs.vfs.FileReadReq { vfs: id.clone(), path: at.clone(), etag: e.etag.clone(), offset: pos, size: want.to_u32() }) catch { rpcbin.Fault { text, .. } => return nothing(text, "$hero/$name") }
+        if part.bytes.is_empty() || !o.write(part.bytes) { return }
+        pos += part.bytes.len()
+    }
+}
+
+/// Whether a header with tags has this one.
+pub fn names_tag(value: Option<str>, etag: str) -> bool {
+    let .Some(v) = value else { return false }
+    for one in v.split(",") {
+        let t = std.text.trim(one)
+        if t.starts_with("W/") { t = t[2..t.len()].clone() }
+        if t == "*" || t == "\"$etag\"" || t == etag { return true }
+    }
+    false
+}
+
+test "addresses of files" {
+    assert href("/x", "a b/c", false) == "/x/a%20b/c"
+    assert href("/x", "a", true) == "/x/a/"
+    assert href("/x", "", true) == "/x/"
+}
+
+test "a folder as they like it" {
+    let all: Vec<vfs.vfs.VfsEntry> = [as_folder("<b>")]
+    assert folder_of("/f/", all, "").body == "<b>/\n"
+    assert folder_of("/f/", all, "application/json").body.contains("\"dir\":true")
+    let page = folder_of("/f/", all, "text/html").body
+    assert page.contains("&lt;b&gt;") && !page.contains("<b>")
+}
+
+test "tags" {
+    assert names_tag(.Some("\"a\", W/\"b\""), "b") && names_tag(.Some("*"), "b")
+    assert !names_tag(.Some("\"a\""), "b") && !names_tag(.None, "b")
+}

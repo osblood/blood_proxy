@@ -1,0 +1,465 @@
+/// Calls over one WebSocket: a page behind a door names methods, `<domain>.<method>`, and gets answers and live events.
+/// One task holds all of them. The router makes the calls, in JSON, so nothing here waits for a service.
+///
+///     -> {"jsonrpc":"2.0","id":1,"method":"notes.note_list","params":{}}            <- the same answer as over HTTP
+///     -> {"jsonrpc":"2.0","id":2,"method":"follow","params":{"method":"notes.note_follow","params":{}}}
+///     <- {"id":2,"result":true}, then {"method":"event","params":{"follow":2,"event":..,"data":..}} and at last "end"
+///     -> {"jsonrpc":"2.0","id":3,"method":"unfollow","params":{"follow":2}}
+namespace proxy
+
+priv const MOST_MESSAGE: u64 = 1_048_576
+priv const MOST_TALKERS: u64 = 1024
+priv const MOST_ASKED: u64 = 32
+/// Of answers that they do not take.
+priv const MOST_WAITING: u64 = 16_777_216
+priv const MOST_EVENT: u64 = 16_777_216
+priv const PING_EVERY: u64 = 30_000
+
+priv const NOT_JSON: i64 = -32700
+priv const NO_REQUEST: i64 = -32600
+priv const NO_METHOD: i64 = -32601
+priv const NO_PARAMS: i64 = -32602
+priv const INSIDE: i64 = -32603
+
+pub struct Talk { pub raw: i32, pub hero: str, pub name: str, pub allowed: Vec<(str, str)> }
+
+pub shareable service Talks {
+    /// False: too many talk already.
+    fn open(t: Talk) -> bool
+    fn next() -> Option<Talk>
+    fn closed()
+}
+
+pub layer Talks.On(waiting: std.sync.Channel<Talk>, count: std.sync.Atomic<u64>, waker: std.sys.Waker): Talks {
+    fn open(t: Talk) -> bool {
+        if count.fetch_add(1, .AcqRel) >= MOST_TALKERS { let _ = count.fetch_sub(1, .AcqRel); return false }
+        if !(waiting.try_send(t.clone()) is .Ok(_)) { let _ = count.fetch_sub(1, .AcqRel); return false }
+        waker.wake()
+        true
+    }
+    fn next() -> Option<Talk> { if waiting.try_recv() is .Ok(t) { .Some(t) } else { .None } }
+    fn closed() { let _ = count.fetch_sub(1, .AcqRel) }
+}
+
+/// What a door lets through, of `service.domain.method` entries: only those of its own service.
+pub fn admitted(allowed: str, name: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for e in allowed.split(",") {
+        let parts = std.text.trim(e).split(".")
+        if parts.len() == 3 && parts[0] == name { out.push((parts[1].clone(), parts[2].clone())) }
+    }
+    out
+}
+
+pub fn admits(all: Vec<(str, str)>, domain: str, method: str) -> bool {
+    for (d, m) in all { if d == domain && (m == "*" || m == method) { return true } }
+    false
+}
+
+/// Whether a page of the same address opens it. A program sends no origin.
+pub fn is_same_site(headers: Vec<Header>) -> bool {
+    let .Some(o) = header_of(headers, "origin") else { return true }
+    let host = header_of(headers, "x-forwarded-host") ?? (header_of(headers, "host") ?? "")
+    let at: Option<u64> = try o.find("://")
+    if at is .Some(i) { !host.is_empty() && o[i + 3..o.len()].clone().lower() == host.lower() } else { false }
+}
+
+/// Says yes or no to the visitor. True: the socket is not the caller's any more.
+pub fn open_talk(hero: str, name: str, allowed: str, go: Go, o: Out) -> bool needs { Talks, std.sys.Net } {
+    if !is_same_site(go.headers) { let _ = o.reply(plain(403, "not for pages of another site")); return false }
+    let key = std.text.trim(header_of(go.headers, "sec-websocket-key") ?? "")
+    if key.is_empty() || std.text.trim(header_of(go.headers, "sec-websocket-version") ?? "") != "13" {
+        let _ = o.reply(Reply { status: 426, headers: [head("sec-websocket-version", "13")] })
+        return false
+    }
+    let hello = std.bytes.Bytes.new()
+    hello.push_str("HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-accept: ${http.websocket_accept_key(key)}\r\n\r\n")
+    if !tell(o.raw, hello) { return false }
+    if Talks.open(Talk { raw: o.raw, hero: hero.clone(), name: name.clone(), allowed: admitted(allowed, name) }) { return true }
+    let bye = std.bytes.Bytes.new()
+    http.ws_encode_frame_into(mut bye, true, 8, [3u8, 245u8], .None)
+    let _ = tell(o.raw, bye)
+    false
+}
+
+@derive(std.Copy, std.Eq)
+priv enum Stage { Call, Look, Follow }
+
+/// One call at the router.
+priv struct Asked {
+    priv of: u64,
+    /// The id as they gave it, in JSON.
+    priv id: str,
+    priv stage: Stage,
+    priv domain: str,
+    priv method: str,
+    priv params: std.json.Value,
+    priv raw: i32,
+    priv tx: std.bytes.Bytes,
+    priv rx: std.bytes.Bytes,
+    priv text: std.bytes.Bytes,
+    priv answer: Option<Answer> = .None,
+    priv body: Body,
+    priv until: u64,
+    priv eye: u8 = 0,
+}
+
+priv struct Talker {
+    priv talk: Talk,
+    priv rx: std.bytes.Bytes,
+    priv tx: std.bytes.Bytes,
+    /// A message that came in pieces.
+    priv message: std.bytes.Bytes,
+    priv pieces: bool = false,
+    priv alive: bool = true,
+    priv pinged: u64,
+    priv sent: u64,
+    priv last: bool = false,
+    priv gone: bool = false,
+    priv eye: u8 = 0,
+}
+
+priv fn result_of(id: str, r: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$r}" }
+priv fn error_of(id: str, e: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":$e}" }
+priv fn error_json(code: i64, why: str) -> str { "{\"code\":$code,\"message\":${std.json.encode(why)}}" }
+
+priv fn put(mut t: Talker, text: str) { http.ws_encode_frame_into(mut t.tx, true, 1, std.bytes.of_str(text), .None) }
+
+priv fn text_in(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_first_view(key) is .Some(x) && x is .Str { value } { .Some(value.clone()) } else { .None }
+}
+
+/// The path of a stream, from the `endpoint` in the document of its domain.
+pub fn stream_path(domain: str, endpoint: str) -> str {
+    let own = "/api/$domain/"
+    let rest = if endpoint.starts_with(own) { endpoint[own.len()..endpoint.len()].clone() } else if endpoint.starts_with("/api/") { endpoint[5..endpoint.len()].clone() } else { endpoint.clone() }
+    while rest.starts_with("/") { rest = rest[1..rest.len()].clone() }
+    "/api/$domain/$rest"
+}
+
+/// The query of a stream, with its path; or a code and why not.
+pub fn stream_of(document: std.json.Value, allowed: Vec<(str, str)>, domain: str, method: str, params: std.json.Value) -> Result<str, (i64, str)> {
+    let none: Result<str, (i64, str)> = .Err((NO_METHOD, "$domain.$method has no live stream"))
+    let .Some(all) = document.get_first_view("methods") else { return none }
+    let .List { items } = all else { return none }
+    let (path, filter) = ("", "")
+    for m in items.view_of() {
+        if (text_in(m, "name") ?? "") != method { continue }
+        let .Some(sse) = m.get_first_view("x-sse") else { continue }
+        if !(sse is .Object { .. }) { continue }
+        path = stream_path(domain, text_in(sse, "endpoint") ?? "/events")
+        filter = text_in(sse, "filter") ?? ""
+    }
+    if path.is_empty() { return none }
+    // Two methods can share one stream: then who follows the one hears the other.
+    for m in items.view_of() {
+        let .Some(sse) = m.get_first_view("x-sse") else { continue }
+        if !(sse is .Object { .. }) || stream_path(domain, text_in(sse, "endpoint") ?? "/events") != path { continue }
+        if !admits(allowed, domain, text_in(m, "name") ?? "") { return .Err((NO_METHOD, "$domain.$method is not served here")) }
+    }
+    let query = ""
+    let has = filter.is_empty()
+    if params is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let v = match values[i] {
+                .Str { value } => value.clone(),
+                .Number { .. } => values[i].encode(),
+                .Bool { value } => "$value",
+                .Null => continue,
+                _ => return .Err((NO_PARAMS, "${keys[i]} is not a plain value")),
+            }
+            if keys[i] == filter && !v.is_empty() { has = true }
+            query.push(if query.is_empty() { "?" } else { "&" })
+            query.push("${escaped(keys[i])}=${escaped(v)}")
+        }
+    }
+    if !has { return .Err((NO_PARAMS, "$domain.$method needs $filter")) }
+    .Ok("$path$query")
+}
+
+/// Sends a question to the router. None: it is not there.
+priv fn ask(of: u64, t: Talk, id: str, stage: Stage, domain: str, method: str, params: std.json.Value, now: u64) -> Option<Asked> needs { Behind, std.sys.Net } {
+    let base = "/${t.hero}/${t.name}/api/$domain"
+    let tx = match stage {
+        .Call => router_request("POST", "$base/rpc", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":${std.json.encode(method)},\"params\":${params.encode()}}"),
+        _ => router_request("GET", "$base/openrpc.json", ""),
+    }
+    let raw = knock()
+    if raw < 0 { return .None }
+    .Some(Asked { of, id: id.clone(), stage, domain: domain.clone(), method: method.clone(), params: params.clone(), raw, tx, rx: std.bytes.Bytes.new(), text: std.bytes.Bytes.new(), body: body_none(), until: now + CALL_WITHIN.to_u64() })
+}
+
+priv fn knock() -> i32 needs { Behind, std.sys.Net } {
+    let fd = open_unix(Behind.json_socket()) catch { _ => return -1 }
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    std.os.into_raw(move fd)
+}
+
+priv fn part_or_none(v: std.json.Value) -> std.json.Value {
+    if v.get_first_view("params") is .Some(p) { return p.to_owned() }
+    no_params()
+}
+
+priv fn no_params() -> std.json.Value { std.json.Value.parse("{}") ?? .Null }
+
+priv const DOWN: str = "the service does not answer"
+
+/// A message of the visitor: what to say at once, if anything.
+priv fn taken(me: u64, t: Talk, text: str, mut asked: Map<u64, Asked>, mut last: u64, now: u64) -> Option<str> needs { Behind, std.sys.Net } {
+    let m = std.json.Value.parse(text) catch { _ => return .Some(error_of("null", error_json(NOT_JSON, "not JSON"))) }
+    let id = ""
+    if m.get_first_view("id") is .Some(v) { if v is .Str { .. } || v is .Number { .. } { id = v.encode() } }
+    if id.is_empty() { return .Some(error_of("null", error_json(NO_REQUEST, "one call a message, with an id that is a text or a number"))) }
+    let .Some(name) = text_in(m, "method") else { return .Some(error_of(id, error_json(NO_REQUEST, "no method"))) }
+    let params = part_or_none(m)
+    if !(params is .Object { .. }) { return .Some(error_of(id, error_json(NO_PARAMS, "params is an object"))) }
+    let mine = [k for k in asked.keys_view() if asked.get_view(k) is .Some(a) && a.of == me]
+    if name == "unfollow" {
+        let which = if params.get_first_view("follow") is .Some(f) { f.encode() } else { "" }
+        let found = false
+        for k in mine {
+            if asked.get_view(k) is .Some(a) && a.id == which {
+                found = true
+                if asked.remove(k) is .Some(gone) { close(gone.raw) }
+            }
+        }
+        return .Some(result_of(id, "$found"))
+    }
+    let follow = name == "follow"
+    if follow {
+        name = text_in(params, "method") ?? ""
+        params = part_or_none(params)
+    }
+    let dot = name.find(".") ?? 0
+    let (domain, method) = if dot == 0 { ("", "") } else { (name[0..dot].clone(), name[dot + 1..name.len()].clone()) }
+    if !admits(t.allowed, domain, method) { return .Some(error_of(id, error_json(NO_METHOD, "$name is not served here"))) }
+    for k in mine { if asked.get_view(k) is .Some(a) && a.id == id { return .Some(error_of(id, error_json(NO_REQUEST, "this id is in use"))) } }
+    if mine.len() >= MOST_ASKED { return .Some(error_of(id, error_json(NO_REQUEST, "too many calls at a time"))) }
+    let .Some(a) = ask(me, t, id, if follow { .Look } else { .Call }, domain, method, params, now) else { return .Some(error_of(id, error_json(INSIDE, DOWN))) }
+    last += 1
+    asked.insert(last, move a)
+    .None
+}
+
+/// Reads the messages that are whole.
+priv fn listen_to(me: u64, mut t: Talker, mut asked: Map<u64, Asked>, mut last: u64, now: u64) needs { Behind, std.sys.Net } {
+    while !t.last {
+        let (f, used) = match http.ws_decode_frame(t.rx.view_of(), MOST_MESSAGE) {
+            .Incomplete => return,
+            .Frame { frame, consumed } => (frame.clone(), consumed),
+            .TooLarge { .. } => { bye(mut t, 1009); return },
+            .Malformed => { bye(mut t, 1002); return },
+        }
+        t.rx.consume(used)
+        t.alive = true
+        // A browser masks what it sends: who does not is something else.
+        if !f.masked { bye(mut t, 1002); return }
+        match f.opcode {
+            8 => { bye(mut t, 1000); return },
+            9 => http.ws_encode_frame_into(mut t.tx, true, 10, f.payload, .None),
+            10 => (),
+            0 | 1 | 2 => {
+                if (f.opcode == 0) != t.pieces { bye(mut t, 1002); return }
+                if f.opcode == 2 { put(mut t, error_of("null", error_json(NO_REQUEST, "messages are JSON text"))); if !f.fin { bye(mut t, 1003); return }; continue }
+                t.message.push_bytes(f.payload)
+                if t.message.len() > MOST_MESSAGE { bye(mut t, 1009); return }
+                t.pieces = !f.fin
+                if !f.fin { continue }
+                let text = t.message.to_str() catch { _ => { bye(mut t, 1007); return } }
+                t.message.clear()
+                if taken(me, t.talk, text, mut asked, mut last, now) is .Some(answer) { put(mut t, answer) }
+            },
+            _ => { bye(mut t, 1002); return },
+        }
+    }
+}
+
+priv fn bye(mut t: Talker, code: u16) {
+    http.ws_encode_frame_into(mut t.tx, true, 8, [(code / 256).to_u8(), (code % 256).to_u8()], .None)
+    t.last = true
+}
+
+/// What the router said about a call that is over.
+pub fn verdict(status: u16, body: str) -> Result<str, str> {
+    let v: Option<std.json.Value> = try std.json.Value.parse(body)
+    if v is .Some(x) {
+        if x.get_first_view("error") is .Some(e) && e is .Object { .. } && e.get_first_view("code") is .Some(_) { return .Err(e.encode()) }
+        if status == 200 && x.get_first_view("result") is .Some(r) { return .Ok(r.encode()) }
+    }
+    if status == 400 && v is .None && body.len() < 300 { return .Err(error_json(NO_PARAMS, std.text.trim(body))) }
+    .Err(error_json(INSIDE, DOWN))
+}
+
+/// Moves one call on. True: it is over.
+priv fn advance(mut a: Asked, mut t: Talker, now: u64) -> bool needs { Behind, std.sys.Net } {
+    for _ in 0..16 {
+        let ended = false
+        if send(a.raw, mut a.tx) is .End && !a.tx.is_empty() { ended = true }
+        if !ended {
+            match recv(a.raw, mut a.rx, 65_536) { .Some => (), .End => ended = true, .Nothing => return false }
+        }
+        if a.answer is .None {
+            let got: Option<Answer> = take_answer(mut a.rx) catch { _ => return lost(a, mut t) }
+            if got is .Some(h) { a.body = body_of(h, "GET"); a.answer = .Some(h) }
+        }
+        if a.answer is .None { if ended { return lost(a, mut t) }; continue }
+        let status: u16 = if a.answer is .Some(h) { h.status } else { 0 }
+        a.body.take(mut a.rx, mut a.text) catch { _ => return lost(a, mut t) }
+        let whole = a.body.is_done() || ended && a.body.ended()
+        if a.stage == .Follow && status == 200 {
+            if a.until != 0 { a.until = 0; put(mut t, result_of(a.id, "true")) }
+            while take_event(mut a.text) is .Some(e) {
+                let data = if (try std.json.Value.parse(e.data)) is .Ok(_) { e.data.clone() } else { std.json.encode(e.data) }
+                put(mut t, "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"follow\":${a.id},\"event\":${std.json.encode(e.event)},\"data\":$data}}")
+            }
+            if whole { put(mut t, "{\"jsonrpc\":\"2.0\",\"method\":\"end\",\"params\":{\"follow\":${a.id}}}"); return true }
+            if ended || a.text.len() > MOST_EVENT { return lost(a, mut t) }
+            continue
+        }
+        if a.text.len() > MOST_ANSWER { return lost(a, mut t) }
+        if !whole { if ended { return lost(a, mut t) }; continue }
+        let body = latin(a.text.view_of())
+        if a.stage != .Look || status != 200 {
+            match verdict(status, body) { .Ok(r) => put(mut t, result_of(a.id, r)), .Err(e) => put(mut t, error_of(a.id, e)) }
+            return true
+        }
+        // The document says where the stream is: now to follow it.
+        let doc = std.json.Value.parse(body) catch { _ => return lost(a, mut t) }
+        match stream_of(doc, t.talk.allowed, a.domain, a.method, a.params) {
+            .Err((code, why)) => { put(mut t, error_of(a.id, error_json(code, why))); return true },
+            .Ok(path) => {
+                close(a.raw)
+                a.raw = knock()
+                a.eye = 0
+                if a.raw < 0 { return lost(a, mut t) }
+                a.tx = router_request("GET", "/${t.talk.hero}/${t.talk.name}$path", "")
+                a.rx.clear()
+                a.text.clear()
+                a.answer = .None
+                a.stage = .Follow
+                a.until = now + CALL_WITHIN.to_u64()
+            },
+        }
+    }
+    false
+}
+
+/// It broke off.
+priv fn lost(a: Asked, mut t: Talker) -> bool {
+    let e = error_json(INSIDE, DOWN)
+    put(mut t, if a.stage == .Follow && a.until == 0 { "{\"jsonrpc\":\"2.0\",\"method\":\"end\",\"params\":{\"follow\":${a.id},\"error\":$e}}" } else { error_of(a.id, e) })
+    true
+}
+
+pub fn talk(mut p: std.sys.Poller, stop: std.tasks.CancelToken) needs { Talks, Behind, Line, std.sys.Net, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
+    let talkers: Map<u64, Talker> = Map.new()
+    let asked: Map<u64, Asked> = Map.new()
+    defer {
+        for (_, a) in asked.entries() { close(a.raw) }
+        for (_, t) in talkers.entries() { close(t.talk.raw) }
+    }
+    let last: u64 = 0
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(256)
+    let swept: u64 = 0
+    while !stop.is_cancelled() {
+        let _ = std.sys.Poll.wait(mut p, mut events, .Some(500_000_000))?
+        let now = now_ms()
+        // Whose buffers changed.
+        let busy: Set<u64> = Set.new()
+        while Talks.next() is .Some(t) {
+            let fd = std.os.from_raw(t.raw)
+            std.sys.Net.set_nonblocking(fd, true) ?? ()
+            let _ = std.os.into_raw(move fd)
+            last += 1
+            talkers.insert(last, Talker { talk: t.clone(), rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), message: std.bytes.Bytes.new(), pinged: now, sent: now })
+            let _ = busy.insert(last)
+        }
+        for e in events {
+            let id = e.token.raw / 4
+            if e.token.raw % 4 == 0 { let _ = busy.insert(id); continue }
+            let .Some(a) = asked.remove(id) else { continue }
+            let .Some(t) = talkers.remove(a.of) else { close(a.raw); continue }
+            let me = a.of
+            let _ = busy.insert(me)
+            if advance(mut a, mut t, now) { close(a.raw) } else { watch_call(mut p, mut a, id); asked.insert(id, move a) }
+            talkers.insert(me, move t)
+        }
+        if now >= swept + 1000 {
+            swept = now
+            for k in talkers.keys_view() { let _ = busy.insert(k) }
+            let late = [k for k in asked.keys_view() if asked.get_view(k) is .Some(a) && a.until != 0 && now > a.until]
+            for k in late {
+                let .Some(a) = asked.remove(k) else { continue }
+                close(a.raw)
+                if talkers.remove(a.of) is .Some(t) { let _ = lost(a, mut t); talkers.insert(a.of, move t) }
+            }
+        }
+        for id in busy.items_view() {
+            let .Some(t) = talkers.remove(id) else { continue }
+            for _ in 0..8 {
+                if t.last { break }
+                match recv(t.talk.raw, mut t.rx, 65_536) { .Some => (), .Nothing => break, .End => { t.gone = true; break } }
+                let before = last
+                listen_to(id, mut t, mut asked, mut last, now)
+                for k in before + 1..last + 1 { if asked.remove(k) is .Some(a) { watch_call(mut p, mut a, k); asked.insert(k, move a) } }
+            }
+            if !t.last && now >= t.pinged + PING_EVERY {
+                if !t.alive { t.gone = true }
+                t.alive = false
+                t.pinged = now
+                http.ws_encode_frame_into(mut t.tx, true, 9, [], .None)
+            }
+            while !t.tx.is_empty() && !t.gone { match send(t.talk.raw, mut t.tx) { .Some => t.sent = now, .Nothing => break, .End => t.gone = true } }
+            if t.tx.is_empty() { t.sent = now }
+            if t.tx.len() > MOST_WAITING || now > t.sent + 30_000 || t.last && t.tx.is_empty() { t.gone = true }
+            if t.gone {
+                for k in [k for k in asked.keys_view() if asked.get_view(k) is .Some(a) && a.of == id] { if asked.remove(k) is .Some(a) { close(a.raw) } }
+                close(t.talk.raw)
+                Talks.closed()
+                continue
+            }
+            t.eye = eye(mut p, t.talk.raw, token(id, 0), t.eye, if t.tx.is_empty() { 1 } else { 3 })
+            talkers.insert(id, move t)
+        }
+    }
+}
+
+priv fn watch_call(mut p: std.sys.Poller, mut a: Asked, id: u64) needs { std.sys.Poll } {
+    a.eye = eye(mut p, a.raw, token(id, 1), a.eye, if a.tx.is_empty() { 1 } else { 3 })
+}
+
+test "a door admits what it lists, of its own service" {
+    let all = admitted("notes.notes.note_list, notes.live.*, other.x.y", "notes")
+    assert admits(all, "notes", "note_list") && admits(all, "live", "anything")
+    assert !admits(all, "notes", "note_delete") && !admits(all, "x", "y")
+}
+
+test "only pages of the same address" {
+    assert is_same_site([])
+    assert is_same_site([head("origin", "https://A.example"), head("x-forwarded-host", "a.example")])
+    assert !is_same_site([head("origin", "https://b.example"), head("x-forwarded-host", "a.example")])
+    assert !is_same_site([head("origin", "null"), head("x-forwarded-host", "a.example")])
+}
+
+test "where a stream is" {
+    assert stream_path("http", "/events") == "/api/http/events"
+    assert stream_path("http", "/api/http/events") == "/api/http/events"
+    assert stream_path("live", "/api/x/events") == "/api/live/x/events"
+}
+
+test "a stream shared with a closed method is closed" {
+    let doc = std.json.Value.parse("{\"methods\":[{\"name\":\"a\",\"x-sse\":{\"endpoint\":\"/events\",\"filter\":\"id\"}},{\"name\":\"b\",\"x-sse\":{\"endpoint\":\"/events\"}},{\"name\":\"c\"}]}") catch { _ => .Null }
+    let q = std.json.Value.parse("{\"id\":\"x y\",\"n\":3}") catch { _ => .Null }
+    let nothing = std.json.Value.parse("{}") catch { _ => .Null }
+    let both = admitted("s.d.a,s.d.b,s.d.c", "s")
+    assert stream_of(doc, both, "d", "a", q) == .Ok("/api/d/events?id=x%20y&n=3")
+    assert stream_of(doc, admitted("s.d.a", "s"), "d", "a", q) is .Err(_)
+    assert stream_of(doc, both, "d", "a", nothing) is .Err(_)
+    assert stream_of(doc, both, "d", "c", q) is .Err(_)
+}
+
+test "what the router says, as the page hears it" {
+    assert verdict(200, "{\"id\":1,\"result\":[1]}") == .Ok("[1]")
+    assert verdict(200, "{\"error\":{\"code\":-5,\"message\":\"no\"}}") == .Err("{\"code\":-5,\"message\":\"no\"}")
+    assert verdict(502, "<html>") is .Err(_)
+}

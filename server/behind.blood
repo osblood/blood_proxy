@@ -1,0 +1,149 @@
+/// Calls to services, by a worker: as somebody nobody knows. Two ways to the same methods: the binary protocol for what
+/// has bytes in it, and JSON at the router for what has to be written as JSON anyway.
+namespace proxy
+
+/// Milliseconds.
+pub const CALL_WITHIN: i64 = 120_000
+priv const SESSION_SECS: u64 = 240
+
+priv struct Kept { priv session: Vec<u8>, priv until: u64 }
+
+/// Where services are, and the sessions we have there: one for all visitors, for they are all nobody.
+pub shareable service Behind {
+    fn peer(hero: str, name: str) -> rpcbin.Peer fails { rpcbin.Fault }
+    /// A session that is not known any more.
+    fn forget(hero: str, name: str)
+    /// `rpc.sock` of the router, which speaks JSON.
+    fn json_socket() -> str
+}
+
+pub layer Behind.On(sockets: str, kept: std.sync.Mutex<Map<str, Kept>>): Behind needs { std.sys.Net, std.sys.Clock } {
+    fn peer(hero: str, name: str) -> rpcbin.Peer fails { rpcbin.Fault } {
+        let key = "$hero/$name"
+        let now = std.sys.Clock.now() / 1_000_000_000
+        let place = if hero == LOCAL { "$sockets/$LOCAL/$name/rpc_bin.sock" } else { "$sockets/${hero[0..hero.floor_char_boundary(if hero.len() == 64 { 16 } else { hero.len() })]}/$name/rpc_bin.sock" }
+        let have = kept.with { mut m => if m.get_view(key) is .Some(k) && k.until > now { Option.Some(k.session.clone()) } else { Option.None } }
+        if have is .Some(session) { return rpcbin.Peer { r#service: name.clone(), path: place, session } }
+        let router = rpcbin.Peer { r#service: "hero_router", path: "$sockets/$LOCAL/hero_router/rpc_bin.sock", session: rpcbin.no_session() }
+        let ask = rpcbin.LocalSession { r#service: name.clone(), hero: if hero == LOCAL { .None } else { .Some(hero.clone()) }, anonymous: true }
+        let opened = provide { rpcbin.Sessions.Remote(router) } { rpcbin.Sessions.session_open_local(ask)? }
+        let until = if opened.ends_at.secs > 0 && opened.ends_at.secs.to_u64() < now + SESSION_SECS { opened.ends_at.secs.to_u64() } else { now + SESSION_SECS }
+        kept.with { mut m =>
+            if m.len() > 1000 { m.clear() }
+            m.insert(key.clone(), Kept { session: opened.rpc_session.bytes.clone(), until })
+        }
+        rpcbin.Peer { r#service: name.clone(), path: place, session: opened.rpc_session.bytes }
+    }
+    fn forget(hero: str, name: str) { kept.with { mut m => { let _ = m.remove("$hero/$name") } } }
+    fn json_socket() -> str { "$sockets/$LOCAL/$ROUTER" }
+}
+
+pub fn no_sessions() -> std.sync.Mutex<Map<str, Kept>> { std.sync.Mutex.new(Map.new()) }
+
+/// Whether a fault says that our session is over: then once more with a new one.
+pub fn is_unknown_session(f: rpcbin.Fault) -> bool { f.code == -32053 }
+
+pub struct Heard { pub status: u16, pub headers: Vec<Header>, pub body: str }
+
+/// One request to the router. None: it does not answer.
+pub fn ask_router(method: str, path: str, body: str, within: i64) -> Option<Heard> needs { Behind, Line, std.sys.Net } {
+    let fd = open_unix(Behind.json_socket()) catch { _ => return .None }
+    let raw = std.os.into_raw(move fd)
+    defer close(raw)
+    let _ = Line.patience(raw, within)
+    if !tell(raw, router_request(method, path, body)) { return .None }
+    let (rx, out) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let a = wait_answer(raw, mut rx)
+    let .Some(a) = a else { return .None }
+    let b = body_of(a, method)
+    loop {
+        b.take(mut rx, mut out) catch { _ => return .None }
+        if b.is_done() { break }
+        if out.len() > MOST_ANSWER { return .None }
+        match recv(raw, mut rx, 65_536) { .Some => (), .Nothing => return .None, .End => { if !b.ended() { return .None }; break } }
+    }
+    .Some(Heard { status: a.status, headers: a.headers.clone(), body: latin(out.view_of()) })
+}
+
+priv const MOST_ANSWER: u64 = 67_108_864
+
+pub fn router_request(method: str, path: str, body: str) -> std.bytes.Bytes {
+    let tx = std.bytes.Bytes.new()
+    tx.push_str("$method $path HTTP/1.1\r\nhost: localhost\r\nx-hero-person: \r\nconnection: close\r\n")
+    if method == "POST" { tx.push_str("content-type: application/json\r\ncontent-length: ${body.len()}\r\n") }
+    tx.push_str("\r\n")
+    tx.push_str(body)
+    tx
+}
+
+/// Sends all of it, on a socket that waits. False: nobody takes it.
+pub fn tell(raw: i32, tx: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let rest = tx.clone()
+    while !rest.is_empty() { if !(send(raw, mut rest) is .Some) { return false } }
+    true
+}
+
+pub fn wait_answer(raw: i32, mut rx: std.bytes.Bytes) -> Option<Answer> needs { std.sys.Net } {
+    loop {
+        let got = take_answer(mut rx) catch { _ => return .None }
+        if got is .Some(a) { if a.status >= 200 { return .Some(a) }; continue }
+        if !(recv(raw, mut rx, 65_536) is .Some) { return .None }
+    }
+}
+
+@derive(std.Json)
+priv struct Surface { priv name: str, priv api: bool = false, priv admin: bool = false, priv admin0: bool = false, priv ui: bool = false, priv ui0: bool = false, priv server_types: Vec<str> = [] }
+
+@derive(std.Json)
+priv struct Surfaces { priv result: Vec<Surface> }
+
+/// The services of this Hero that show such a surface, by name.
+pub fn services_with(surface: str) -> Vec<str> needs { Behind, Line, std.sys.Net } {
+    let .Some(h) = ask_router("POST", "/api/router/rpc", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"surface_list\",\"params\":{}}", 5000) else { return [] }
+    let all = std.json.decode<Surfaces>(h.body) catch { _ => return [] }
+    let names = [s.name.clone() for s in all.result if match surface {
+        "api" => s.api, "admin" => s.admin || s.admin0, "admin0" => s.admin0, "web" | "ui0" => s.ui0, "ui" => s.ui, _ => s.server_types.contains(surface),
+    }]
+    names.sort()
+    names
+}
+
+pub enum Has { Yes, No, Unknown }
+
+/// Whether a service answers this domain, for a visitor.
+pub fn has_domain(hero: str, name: str, domain: str) -> Has needs { Behind, Line, std.sys.Net } {
+    let .Some(h) = ask_router("GET", "/$hero/$name/api/$domain/openrpc.json", "", 3000) else { return .Unknown }
+    if h.status == 200 { return .Yes }
+    if (header_of(h.headers, "x-hero-error") ?? "") == "surface_not_declared" || h.body.starts_with("surface_not_declared") { .No } else { .Unknown }
+}
+
+// ── live streams, as the router sends them ──────────────────────────────────
+
+pub struct Said { pub event: str, pub data: str }
+
+/// The next event out of `rx`, which has the text of a stream. None: it is not all there.
+pub fn take_event(mut rx: std.bytes.Bytes) -> Option<Said> {
+    loop {
+        let raw = rx.view_of()
+        let end: u64 = 0
+        let i: u64 = 1
+        while i < raw.len() {
+            if raw[i] == 10 && (raw[i - 1] == 10 || i > 1 && raw[i - 1] == 13 && raw[i - 2] == 10) { end = i + 1; break }
+            i += 1
+        }
+        if end == 0 { return .None }
+        let text = latin(raw[0..end])
+        rx.consume(end)
+        let (event, data, has) = ("message", "", false)
+        for line in text.split("\n") {
+            let l = if line.ends_with("\r") { line[0..line.len() - 1].clone() } else { line.clone() }
+            if l.starts_with("event:") { event = std.text.trim(l[6..l.len()]) }
+            if l.starts_with("data:") {
+                if has { data.push("\n") }
+                data.push(if l.starts_with("data: ") { l[6..l.len()] } else { l[5..l.len()] })
+                has = true
+            }
+        }
+        if has { return .Some(Said { event, data }) }
+    }
+}

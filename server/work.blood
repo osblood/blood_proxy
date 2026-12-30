@@ -1,0 +1,277 @@
+/// What may wait: done by one of [[WORKERS]] tasks. Each writes its answer as HTTP on its end of a pair of sockets, and
+/// the loop sends it on. When the visitor leaves, the loop closes the pair, and the next write here fails.
+namespace proxy
+
+pub const WORKERS: u64 = 128
+/// Milliseconds for one piece, to or from the visitor.
+priv const PIECE_WITHIN: i64 = 120_000
+priv const MOST_BODY: u64 = 67_108_864
+/// What one message to a service carries.
+priv const PART: u64 = 1_048_576
+
+/// The answer that a worker writes.
+pub struct Out { priv raw: i32, priv chunked: bool = false, priv silent: bool = false }
+
+pub fn Out.reply(o: Out, r: Reply) -> bool needs { std.sys.Net } {
+    let tx = std.bytes.Bytes.new()
+    push_reply(mut tx, r, o.silent, true)
+    tell(o.raw, tx)
+}
+
+/// `length` None: it ends when it ends, and who reads it can tell a whole answer from one that broke off.
+pub fn Out.begin(mut o: Out, status: u16, headers: Vec<Header>, length: Option<u64>) -> bool needs { std.sys.Net } {
+    let tx = std.bytes.Bytes.new()
+    push_status(mut tx, status)
+    for h in headers { push_header(mut tx, h.name, h.value) }
+    if length is .Some(n) { push_header(mut tx, "content-length", "$n") } else if status != 304 && status != 204 { o.chunked = true; push_header(mut tx, "transfer-encoding", "chunked") }
+    tx.push_str("\r\n")
+    tell(o.raw, tx)
+}
+
+pub fn Out.write(o: Out, part: [u8]) -> bool needs { std.sys.Net } {
+    if part.len() == 0 { return true }
+    let tx = std.bytes.Bytes.new()
+    if o.chunked { push_chunk(mut tx, part) } else { tx.push_bytes(part) }
+    tell(o.raw, tx)
+}
+
+pub fn Out.end(o: Out) -> bool needs { std.sys.Net } {
+    if !o.chunked { return true }
+    let tx = std.bytes.Bytes.new()
+    tx.push_str(LAST_CHUNK)
+    tell(o.raw, tx)
+}
+
+pub fn work() needs { Floor, Behind, Talks, Line, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } {
+    while true {
+        let w = Floor.work() catch { _ => return }
+        match w {
+            .Dial { conn, turn, host, port } => Floor.order(.Dialled { conn, turn, raw: dial(host, port) }),
+            .Bridge { host, port, raw } => { bridge(host, port, raw); close(raw) },
+            .Do { job, go, raw, .. } => {
+                let _ = Line.patience(raw, PIECE_WITHIN)
+                if !act(job, go, raw) { close(raw) }
+            },
+        }
+        Floor.free()
+    }
+}
+
+/// True: somebody else has the socket now.
+priv fn act(job: Job, go: Go, raw: i32) -> bool needs { Behind, Talks, Line, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let o = Out { raw, silent: go.method == "HEAD" }
+    match job {
+        .Index { door, surface, link, status } => {
+            let all = [Shown { name: s.clone(), link: "/$s$link" } for s in services_with(surface)]
+            let r = html(status, list_page(door, "Services with a $surface surface on this machine:", "No running service has a $surface surface right now.", all))
+            if status == 404 { r.headers.push(head("x-hero-error", "not_api_path")) }
+            let _ = o.reply(r)
+        },
+        .Home => {
+            let all = [Shown { name: s.clone(), link: "/$LOCAL/$s/ui/" } for s in services_with("ui")]
+            let _ = o.reply(html(200, list_page("Hero Proxy", "Services with pages on this machine:", "No running service has pages right now.", all)))
+        },
+        .Files { root, path, browse } => files(root, path, browse, go, o),
+        .Http { hero, name, path } => http_call(hero, name, path, go, o),
+        .Vfs { hero, name, path, prefix } => vfs_call(hero, name, path, prefix, go, o),
+        .Calls { hero, name, allowed } => return open_talk(hero, name, allowed, go, o),
+    }
+    false
+}
+
+/// The service behind the door does not answer: said by the loop, which knows the door. So we say nothing.
+priv fn nothing(why: str, name: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("door to $name: $why") }
+
+// ── connections ─────────────────────────────────────────────────────────────
+
+priv fn dial(host: str, port: u16) -> i32 needs { Line, std.sys.Net, std.sys.Dns } {
+    let names: Vec<str> = if read_ip(host) is .Some(_) { [host.clone()] } else { std.sys.Dns.resolve(host) catch { _ => return -1 } }
+    for n in names {
+        let .Some(ip) = read_ip(n) else { continue }
+        let fd = std.sys.Net.connect(address(ip, port), .Some(std.os.Timespec { sec: 4, nsec: 0 })) catch { _ => continue }
+        std.sys.Net.set_nonblocking(fd, true) ?? ()
+        let raw = std.os.into_raw(move fd)
+        let _ = Line.tune(raw)
+        return raw
+    }
+    -1
+}
+
+priv fn trust() -> tls.TrustStore needs { std.sys.TlsRoots } fails { std.sys.IoError, tls.Error } {
+    match std.sys.TlsRoots.system_roots()? {
+        .Pem { bytes } => tls.TrustStore.from_pem(bytes)?,
+        .Der { certs } => { let t = tls.TrustStore.new(); for c in certs { t.insert_der(c) ?? () }; t },
+    }
+}
+
+/// TLS to a web server, and plain HTTP to the loop. Its certificate is checked against those the system trusts.
+priv fn bridge(host: str, port: u16, raw: i32) needs { Line, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio } {
+    let there = dial(host, port)
+    if there < 0 { return nothing("cannot connect", host) }
+    try {
+        let name = tls.ServerName.parse(host)?
+        let cfg = tls.ClientConfig { server_name: name, roots: trust()?, alpn: ["http/1.1"] }
+        let now = std.sys.Clock.wall()
+        let ms = std.sys.Clock.now() / 1_000_000
+        let hs = tls.io.Handshake.client(move cfg, std.os.from_raw(there), seed()?, now, ms, 10_000)
+        let s = http.Socket.handshake(move hs, std.sys.Clock.now() + 10_000_000_000)?
+        both_ways(mut s, there, raw)
+        s.close_before(std.sys.Clock.now() + 1_000_000_000)
+    } catch {
+        std.sys.IoError { .. } => nothing("the connection broke off", host),
+        _ => nothing("no TLS with this name", host),
+    }
+}
+
+priv fn seed() -> [u8; 32] needs { std.sys.Random } fails { std.os.Errno } {
+    let out = [0u8; 32]
+    let some = std.sys.Random.bytes(32)?
+    for i in 0..32 { out[i] = some[i] }
+    out
+}
+
+priv fn both_ways(mut s: http.Socket, there: i32, raw: i32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let ours = std.os.from_raw(raw)
+    std.sys.Net.set_nonblocking(ours, true) ?? ()
+    let _ = std.os.into_raw(move ours)
+    let p = std.sys.Poll.open() catch { _ => return }
+    defer { std.sys.Poll.close(mut p) ?? () }
+    let read = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register(mut p, raw, std.sys.Token { raw: 1 }, read) ?? ()
+    std.sys.Poll.register(mut p, there, std.sys.Token { raw: 2 }, read) ?? ()
+    let events: Vec<std.sys.PollEvent> = []
+    let quiet: u64 = 0
+    while quiet < 60 {
+        let n: u64 = if s.buffered() > 0 { 1 } else { std.sys.Poll.wait(mut p, mut events, .Some(10_000_000_000)) ?? 0 }
+        quiet = if n == 0 { quiet + 1 } else { 0 }
+        let theirs = s.buffered() > 0
+        for e in events {
+            if e.token.raw == 2 { theirs = true; continue }
+            let part = std.bytes.Bytes.new()
+            match recv(raw, mut part, 65_536) {
+                .Some => try { s.write_all(part.view_of(), std.sys.Clock.now() + 60_000_000_000)? } catch { _ => return },
+                .End => return,
+                .Nothing => (),
+            }
+        }
+        events.clear()
+        if theirs {
+            let part = std.bytes.Bytes.new()
+            let got = s.read(mut part, 65_536, std.sys.Clock.now() + 30_000_000_000) catch { _ => return }
+            if got == 0 { return }
+            while !part.is_empty() {
+                match send(raw, mut part) { .Some => (), .End => return, .Nothing => {
+                    // The visitor is slower than the server: wait until there is room.
+                    std.sys.Poll.modify(mut p, raw, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable)) ?? ()
+                    let some: Vec<std.sys.PollEvent> = []
+                    let room = std.sys.Poll.wait(mut p, mut some, .Some(1_000_000_000)) ?? 0
+                    std.sys.Poll.modify(mut p, raw, std.sys.Token { raw: 1 }, read) ?? ()
+                    let _ = room
+                } }
+            }
+        }
+    }
+}
+
+// ── a service that answers the domain http ──────────────────────────────────
+
+/// The next part of what the visitor sends, at most [[PART]]. None: it broke off.
+priv fn next_part(raw: i32, mut rx: std.bytes.Bytes) -> Option<Vec<u8>> needs { std.sys.Net } {
+    while rx.len() < PART {
+        match recv(raw, mut rx, PART - rx.len()) { .Some => (), .End => break, .Nothing => return .None }
+    }
+    let part = rx.view_of().to_vec()
+    rx.clear()
+    .Some(part)
+}
+
+priv fn as_theirs(all: Vec<Header>) -> Vec<webrpc.http.Header> { [webrpc.http.Header { name: h.name.clone(), value: h.value.clone() } for h in all] }
+
+priv fn http_call(hero: str, name: str, path: str, go: Go, given: Out) needs { Behind, Line, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+    let o = given.clone()
+    let rx = std.bytes.Bytes.new()
+    let .Some(first) = next_part(o.raw, mut rx) else { return }
+    try {
+        let ask = webrpc.http.Request { method: go.method.clone(), path: path.clone(), query: go.query.clone(), headers: as_theirs(go.headers), body: rpcbin.Bin { bytes: [] } }
+        let peer = Behind.peer(hero, name)?
+        if first.len() < PART { ask.body.bytes = first.clone() } else {
+            let total = first.len()
+            let part = first.clone()
+            // From here on a new session does not help: what was sent belongs to this one.
+            while true {
+                ask.upload = .Some(http_give(peer, webrpc.http.UploadPart { upload: ask.upload.clone(), data: rpcbin.Bin { bytes: part.clone() } })?)
+                if part.len() < PART { break }
+                let .Some(next) = next_part(o.raw, mut rx) else { break }
+                total += next.len()
+                if total > MOST_BODY {
+                    if ask.upload is .Some(id) { http_forget(peer, id) }
+                    let _ = o.reply(empty(413))
+                    return
+                }
+                if next.is_empty() { break }
+                part = next
+            }
+        }
+        let r = try { http_ask(peer, ask)? } catch {
+            rpcbin.Fault { status, code, text, data } => {
+                let f = rpcbin.Fault { status, code, text, data }
+                if !is_unknown_session(f) || ask.upload is .Some(_) { fail f }
+                Behind.forget(hero, name)
+                peer = Behind.peer(hero, name)?
+                http_ask(peer, ask)?
+            },
+        }
+        let status: u16 = if r.status < 200 || r.status > 599 { 502 } else { r.status }
+        let headers = end_to_end([Header { name: h.name.lower(), value: h.value.clone() } for h in r.headers])
+        let whole = r.more is .None && r.follow is .None
+        let said: Option<u64> = .None
+        for h in r.headers { if h.name.lower() == "content-length" { said = try std.num.parse_u64(h.value) } }
+        if whole && !o.silent && worth_it(go.headers, headers, status, r.body.bytes.len()) {
+            let small = gzip(r.body.bytes)
+            if o.begin(status, as_gzip(headers), .Some(small.len())) { let _ = o.write(small) }
+            return
+        }
+        let length: Option<u64> = if o.silent { said } else if whole { .Some(r.body.bytes.len()) } else { .None }
+        if !o.begin(status, headers, length) || o.silent { return }
+        if !o.write(r.body.bytes) { return }
+        if r.more is .Some(more) {
+            let at = r.body.bytes.len()
+            while true {
+                let part = http_more(peer, webrpc.http.BodyRead { more: more.clone(), offset: at })?
+                if !o.write(part.data.bytes) { http_forget(peer, more); return }
+                at += part.data.bytes.len()
+                if part.last { break }
+                if part.data.bytes.is_empty() { return }
+            }
+        } else if r.follow is .Some(id) { if !follow(hero, name, id, o) { return } }
+        let _ = o.end()
+    } catch { rpcbin.Fault { text, .. } => nothing(text, "$hero/$name") }
+}
+
+@derive(std.Json)
+priv struct Piece { priv text: str }
+
+/// An answer that never ends: each event is a piece of it. Whether it ended by itself.
+priv fn follow(hero: str, name: str, id: str, o: Out) -> bool needs { Behind, Line, std.sys.Net } {
+    let fd = open_unix(Behind.json_socket()) catch { _ => return false }
+    let raw = std.os.into_raw(move fd)
+    defer close(raw)
+    // So often we look whether the visitor is still there.
+    let _ = Line.patience(raw, 5000)
+    if !tell(raw, router_request("GET", "/$hero/$name/api/http/events?follow=${escaped(id)}", "")) { return false }
+    let (rx, text) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let .Some(a) = wait_answer(raw, mut rx) else { return false }
+    if a.status != 200 { return false }
+    let b = body_of(a, "GET")
+    loop {
+        b.take(mut rx, mut text) catch { _ => return false }
+        while take_event(mut text) is .Some(e) {
+            if e.event == "http.end" { return true }
+            if e.event != "http.data" { continue }
+            let p: Option<Piece> = try std.json.decode<Piece>(e.data)
+            if p is .Some(x) && !o.write(std.bytes.of_str(x.text)) { return false }
+        }
+        if b.is_done() { return false }
+        match recv(raw, mut rx, 65_536) { .Some => (), .Nothing => if Line.left(o.raw) != 0 { return false }, .End => return false }
+    }
+}

@@ -1,0 +1,59 @@
+/// The other end of a connection, and sockets by their number. The loop has thousands of them in one map, and a map
+/// cannot hold an `Fd`: so it holds the number, and lends it here. Whoever takes a number out closes it.
+namespace proxy
+
+pub shareable extern service Line {
+    fn half(fd: i32, second: i32) -> i64 = "hero_visitor_half"
+    fn tune(fd: i32) -> i32 = "hero_visitor_tune"
+    fn room() -> i64 = "hero_visitor_room"
+    fn patience(fd: i32, ms: i64) -> i32 = "hero_visitor_patience"
+    fn left(fd: i32) -> i32 = "hero_visitor_left"
+}
+
+pub fn visitor_ip(raw: i32) -> std.sys.IpAddr needs { Line } {
+    plain_ip(.V6(std.sys.Ipv6Addr { hi: bits(Line.half(raw, 0)), lo: bits(Line.half(raw, 1)) }))
+}
+
+priv fn bits(x: i64) -> u64 { if x >= 0 { x.to_u64() } else { (x + std.i64.MAX + 1).to_u64() + 0x8000_0000_0000_0000 } }
+
+pub enum Got { Some, Nothing, End }
+
+/// Reads what is there, at most `most`. An error is an end.
+pub fn recv(raw: i32, mut into: std.bytes.Bytes, most: u64) -> Got needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    try { if std.sys.Net.recv_upto(fd, mut into, most)? == 0 { Got.End } else { Got.Some } } catch {
+        std.sys.IoError { kind, .. } => if kind is .WouldBlock { Got.Nothing } else { Got.End },
+    }
+}
+
+/// Sends what goes, and takes it out of `tx`. `.End`: nobody takes it any more.
+pub fn send(raw: i32, mut tx: std.bytes.Bytes) -> Got needs { std.sys.Net } {
+    if tx.is_empty() { return .Nothing }
+    let fd = std.os.from_raw(raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    try {
+        let n = std.sys.Net.send_from(fd, tx, 0)?
+        if n == 0 { return Got.Nothing }
+        tx.consume(n)
+        Got.Some
+    } catch { std.sys.IoError { kind, .. } => if kind is .WouldBlock { Got.Nothing } else { Got.End } }
+}
+
+pub fn finish_sending(raw: i32) needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    std.sys.Net.shutdown_write(fd) ?? ()
+    let _ = std.os.into_raw(move fd)
+}
+
+pub fn close(raw: i32) needs { std.sys.Net } { if raw >= 0 { std.sys.Net.close_quiet(std.os.from_raw(raw)) } }
+
+pub fn connected(raw: i32) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    try { std.sys.Net.connect_finish(fd)?; true } catch { _ => false }
+}
+
+pub fn address(ip: std.sys.IpAddr, port: u16) -> std.sys.SocketAddr {
+    match plain_ip(ip) { .V4(v) => .V4 { ip: v, port }, .V6(v) => .V6 { ip: v, port } }
+}
