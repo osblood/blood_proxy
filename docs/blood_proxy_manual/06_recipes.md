@@ -1,5 +1,7 @@
 # Recipes
 
+**Each of these is one or two commands, and works at once.** A name that ends in `.localhost` leads to your own machine without any DNS.
+
 ## A site from a folder
 
 ```bash
@@ -14,6 +16,13 @@ proxy domain_add '{"params":{"domain":"shop.localhost","target_type":"http","tar
 
 `proxy` is the function in [The methods](05_methods.md).
 
+## The pages of a service
+
+```bash
+hproxy services                                    # which ones have pages (http_rpc) or files (vfs)
+hproxy open books.localhost blood_publisher
+```
+
 ## One service on a public name
 
 The first door gives one service. The second closes all other names of `example.com`:
@@ -23,20 +32,22 @@ proxy domain_add '{"params":{"domain":"code.example.com","target_type":"router_u
 proxy domain_add '{"params":{"domain":"*.example.com","target_type":"redirect","target":"https://example.com/","auth_mode":"deny"}}'
 ```
 
-## https with certificates of Let's Encrypt
-
-The name must lead to this machine, and ports 80 and 443 must be open to the internet.
+## https by itself
 
 ```bash
 hproxy listen '[::]:80'
 hproxy listen '[::]:443' --certificates
-hproxy certificates          # active  books.example.com
 ```
 
-- Every open door with a public name gets a certificate of its own, some seconds after you make it. It is renewed when a third of its time is left.
-- Port 80 is needed: Let's Encrypt looks there for the proof. Set `https_redirect` on a door to send its other visitors to https.
-- A name without DNS is looked up again each minute, and not asked for. After a failure it waits a minute, then 15: Let's Encrypt allows five failures an hour for a name.
-- To try without those limits: `listener_add` with `"tls":"acme_staging"`. Browsers do not trust those certificates.
+What it needs, and what to know first: [Certificates](07_certificates.md).
+
+## The pages of a service on another Hero
+
+```bash
+hproxy open friend.example.org friend/blood_whiteboard
+```
+
+The other Hero has to allow it: [A service of another Hero](04_services.md#a-service-of-another-hero).
 
 ## Behind a gateway that has the certificate
 

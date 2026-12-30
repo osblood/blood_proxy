@@ -3,3 +3,8 @@ Copyright 2026 Incubaid NV, Belgium
 
 Written by Incubaid NV, Belgium, and first published in December 2026.
 Licensed under the Apache License, Version 2.0: see LICENSE.
+
+The program hproxy contains parts of Blood (standard library, SQL, HTTP, TLS), Copyright (c) 2026 Anomaly, under the
+MIT License, and through it parts of other projects: see THIRD_PARTY.md.
+
+Source: https://forge.ourworld.tf/blood_code/blood_proxy

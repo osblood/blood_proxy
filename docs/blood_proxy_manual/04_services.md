@@ -1,6 +1,6 @@
 # Pages, calls and files of a service
 
-A service has no web server of its own (*Take HTTP out of a Hero service*). The proxy speaks HTTP for it, and calls it over `rpc_bin.sock`. It always calls as a stranger, never as this Hero.
+**A service has no web server of its own: the proxy speaks HTTP for it**, and calls it over `rpc_bin.sock`. A service of this Hero is always called as a stranger. One of another Hero is called as our router: see the end of this page.
 
 ## Pages: `http_rpc`
 
@@ -9,7 +9,6 @@ For a service with the domain `http`, such as `blood_publisher`. Only that domai
 - Bodies go in parts of 1 MiB. An upload is at most 64 MiB.
 - An answer that goes on and on (`text/event-stream`) passes as it comes.
 - `Authorization` reaches the service: it can have logins of its own.
-- On another Hero, the router there must let ours call `http.*`.
 
 ## Calls and live streams
 
@@ -43,3 +42,26 @@ curl -C - -O https://files.example.com/docs/guide.pdf            # go on with a 
 ```
 
 The same address opens in a browser, and as a network drive (WebDAV). It only reads: a change is 405. What the service does not show to everybody is not there.
+
+## A service of another Hero
+
+Write the Hero before the service, by the name that your router has for it or by its router key of 64 characters:
+
+```bash
+hproxy open friend.example.org friend/blood_whiteboard
+```
+
+**On the other Hero we are your router, not a stranger.** The router there looks at the grant that it has for the key of your router. No grant: the visitor gets an error, 503 for a page. The admin there gives it, for this service and only for the domain `http` (pages) or `vfs` (files):
+
+```json
+{"subject":"<the key of your router>","admin":false,
+ "access":[{"service":"blood_whiteboard","domain":"http","method":"*"}]}
+```
+
+That is the value of `data` for the method `remoting.access_grant_set` of their router.
+
+- **Whatever your router may read there, every visitor of this door can read.** For files that counts most: ask for a grant that is no wider than what may be public.
+- The door calls only the domains `http` and `vfs`, whatever else the grant allows. In a request for a page, `X-Hero-Person` is still empty, so the service can see that it is a visitor.
+- Calls over a WebSocket (`allowed_methods`) and the live stream of a page still go as a stranger, and get nothing from this grant.
+
+No test of the repo covers this kind of door yet. The website of Blood OS uses one.

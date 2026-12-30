@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="How a name gets its certificate: ask, prove on port 80, fetch, renew">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="430" fill="#0a0a0a"/>
+<rect x="20" y="20" width="68" height="24" fill="#ff4258"/>
+<text x="28" y="37" font-size="14" fill="#0a0a0a" font-weight="600">HPROXY</text>
+<rect x="620" y="20" width="128" height="24" fill="#ff4258"/>
+<text x="628" y="37" font-size="14" fill="#0a0a0a" font-weight="600">LET'S ENCRYPT</text>
+<rect x="20" y="58" width="380" height="54" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="34" y="84" font-size="15" fill="#f4f1ee" font-weight="600">Asks for books.example.com</text>
+<rect x="620" y="58" width="320" height="54" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="634" y="84" font-size="15" fill="#f4f1ee" font-weight="600">gives a word to show</text>
+<polyline points="400,78 618,78" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="620,96 402,96" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<polyline points="210,112 210,134" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="20" y="136" width="380" height="54" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="34" y="162" font-size="15" fill="#f4f1ee" font-weight="600">Shows the word on port 80</text>
+<rect x="620" y="136" width="320" height="54" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="634" y="162" font-size="15" fill="#f4f1ee" font-weight="600">looks there, from outside</text>
+<polyline points="620,163 402,163" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<polyline points="210,190 210,212" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="20" y="214" width="380" height="54" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="34" y="240" font-size="15" fill="#f4f1ee" font-weight="600">Sends the public half of the key</text>
+<rect x="620" y="214" width="320" height="54" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="634" y="240" font-size="15" fill="#f4f1ee" font-weight="600">signs the certificate</text>
+<polyline points="400,234 618,234" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="620,252 402,252" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<polyline points="210,268 210,290" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="20" y="292" width="380" height="54" rx="6" fill="#161413" stroke="#ff4258" stroke-width="2"/>
+<text x="34" y="318" font-size="15" fill="#f4f1ee" font-weight="600">Keeps it, and uses it on port 443</text>
+<rect x="620" y="292" width="320" height="54" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="634" y="318" font-size="15" fill="#f4f1ee" font-weight="600">is not needed any more</text>
+<text x="20" y="398" font-size="14" fill="#c9c3bc">When a third of its time is left, all of this again. If that fails, the old one stays in use.</text>
+</svg>

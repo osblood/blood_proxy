@@ -1,10 +1,12 @@
 # Doors
 
+**A door is a name and what it leads to.** You make one with `hproxy open` or `hproxy folder`, in the Navigator, or with the method `domain_add` when it needs more.
+
 ## How a door is found
 
 1. The whole name first, then `*.` and the name above it, then `*`. Upper and lower case are the same.
 2. Among those the longest `path_prefix`, and then the highest `priority`. A prefix covers whole parts of a path: `/docs` covers `/docs/a`, not `/docsify`.
-3. None: 404. A door for `*` with `auth_mode` `deny` closes every name you did not think of.
+3. None: 404. Only who sits at this machine or comes over Mycelium gets to the router then, as a stranger. A door for `*` with `auth_mode` `deny` closes every name you did not think of.
 
 ## What it can lead to
 
@@ -17,7 +19,7 @@
 | `redirect` | a whole URL | sends every visitor there (303) |
 | `router_ui` | the router | a page or the API of any service: *Through the router*, below |
 | `socket` | a path below the sockets folder | HTTP on a Unix socket |
-| `mycelium` | a Mycelium address or public key, and a port (8080) | the proxy of another Hero |
+| `mycelium` | a Mycelium address or public key, with `:port` or not (then 8080) | the proxy of another Hero, which finds a door of its own |
 
 ## The other fields
 
@@ -38,7 +40,7 @@
 
 ## A web server
 
-All goes through as it comes: every method, bodies both ways, WebSockets. The server is told who asked in `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. A visitor cannot write those, so the server can believe them. The certificate of an `https` target is checked against those the system trusts; when that fails nothing is sent.
+All goes through as it comes: every method, bodies both ways, WebSockets. The server is told who asked in `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. A visitor cannot write those, so the server can believe them. The certificate of an `https` target is checked against those the system trusts; when that fails nothing is sent. The server must have TLS 1.3.
 
 ## A folder
 
@@ -62,4 +64,4 @@ All goes through as it comes: every method, bodies both ways, WebSockets. The se
 - `router_ui`: with `allowed_services`, or `mount_all` below one service
 - `socket`, `http`, `https` to the router: a path of one service, `/local/<service>`; or `/p_`, for guest Heroes
 
-Another door is refused when you write it, and answers 404 if it is stored already. Close the rest of the name with a second door on `/` that has `deny`.
+Any other door to the router is refused when you write it, and answers 404 if it is stored already. Close the rest of the name with a second door on `/` that has `deny`.

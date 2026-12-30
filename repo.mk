@@ -16,3 +16,7 @@ vfs: ## Make lib/vfs again from the contract that every service with files has
 
 # Both proxies in one container, and the same requests to each.
 COMPAT_CMD = $(MAKE) --no-print-directory -C integration_tests/e2e both
+
+.PHONY: manual
+manual: ## Make ebook/ from docs/blood_proxy_manual, with the program hdocs
+	@hdocs build docs/blood_proxy_manual -f ebook --strict -o ebook

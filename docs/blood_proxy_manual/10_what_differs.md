@@ -1,12 +1,13 @@
 # What differs from the Rust proxy
 
-The contract is the same, and so is each method id. [The comparison](../../compatibility_test/compare.py) sends the same 306 requests to both, and a second one tries WebSockets, services and files. What is below is all that they find, or what they cannot see.
+**It has the same contract, the same method ids and, where we did not choose otherwise, the same answers.** The comparison in `compatibility_test/` sends the same 306 requests to both, and a second one tries WebSockets, services and files. What is below is all that they find, or what they cannot see.
 
 ## Not there
 
 | What | Then |
 |---|---|
 | **TLS 1.2** on a listener with certificates | TLS 1.3 only: browsers since 2018 have it. An older client needs a gateway |
+| **TLS 1.2** to an `https` target | TLS 1.3 only there too. A server that has only 1.2 cannot be behind a door |
 | web pages for administration (`/ui`, `/admin`, `proxy.localhost`) | the screens in the Navigator |
 | the secrets `HERO_PROXY_*` | the setting `trusted_upstreams`; listeners are rows |
 | `--export`, `--seed`, `--plan`, `--apply` on the command line | the methods with the same names |
@@ -30,4 +31,4 @@ The contract is the same, and so is each method id. [The comparison](../../compa
 | a visitor who names no server in TLS | refused | gets the first certificate |
 | certificates of an `https` target | the roots in the program | the roots of the system |
 
-**The TLS of Blood is not audited, and its makers say not to use it in production.** That matters for a listener with certificates and for an `https` door. The way in from a gateway does not use it.
+**The TLS of Blood is not audited, and its makers say not to use it in production.** That matters for a listener with certificates and for an `https` door. The way in from a gateway does not use it. Certificates were tested against Let's Encrypt staging; no production certificate was asked for yet.

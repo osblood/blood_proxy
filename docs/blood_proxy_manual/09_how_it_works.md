@@ -1,6 +1,8 @@
 # How it works
 
-**One loop has all connections; workers do what would make it wait.**
+**One loop has all connections; workers do what would make it wait.** So a visitor with a slow phone holds up nobody, and an open page costs no thread.
+
+![One loop owns the connections, workers do what has to wait](svg/02_inside.svg)
 
 | Part | File in `server/` | Does |
 |---|---|---|
@@ -30,4 +32,19 @@
 | visitor who sends no whole head | 30 seconds |
 | upload to an `http_rpc` door | 64 MiB |
 | service that does not answer | 120 seconds |
+| connection to a target | 10 seconds |
+| connection where nothing happens between requests | 75 seconds |
+| handshake of TLS | 10 seconds |
+| visitors | 8,192 at once |
+| WebSockets with calls | 1,024 at once |
 | lines in the log | 50 a second |
+
+## How it is tested
+
+| Command | Looks at |
+|---|---|
+| `make check` | the generated files, the linter and the unit tests. No service is needed |
+| `make test-integration` | the service that runs here, with doors `test-*.localhost`, and a stop and start |
+| `make test-compat` | the same requests to the Rust proxy and to this one, in a container |
+| `make -C integration_tests/e2e certificates` | certificates, with a test authority. Two minutes |
+| `make -C integration_tests/e2e performance` | both under the same load. It writes `docs/performance.md` |

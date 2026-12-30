@@ -1,14 +1,10 @@
 # Introduction
 
-**The proxy is the web entrance of a Hero.** Services listen on private sockets. The proxy takes HTTP from browsers and gateways, finds the door for the name that was asked, and passes the request on.
+**The proxy is the web entrance of a Hero.** The services of a Hero listen on private sockets, where no browser can come. `hproxy` takes visitors from the web, finds the door for the name they asked for, and passes the request on.
 
-```text
-browser or gateway ── HTTP ──> blood_proxy ──┬── socket ──> hero_router ──> every service
-                                             ├── rpc_bin.sock ──> a service with pages or files
-                                             ├── HTTP(S) ──> another web server
-                                             ├── Mycelium ──> another Hero
-                                             └── a folder of this machine
-```
+You want it when something on your Hero needs a web address: the pages of a service, a folder, a web server that you are making, or a service on the Hero of a friend.
+
+![The doors of a Hero, in the Navigator, with invented names](images/proxy-doors.webp)
 
 | Word | Means |
 |---|---|
@@ -18,11 +14,22 @@ browser or gateway ── HTTP ──> blood_proxy ──┬── socket ──
 
 ## What it does for each visitor
 
-1. It takes away all that a visitor could make up: every `X-Hero-*`, `X-Proxy-*` and `X-Forwarded-*` header, but `X-Hero-Lang` and `X-VID`.
+1. It takes away what a visitor could make up about who they are: every `X-Hero-*`, `X-Proxy-*`, `X-Forwarded-*` and `X-Real-IP` header. `X-Hero-Lang` and `X-VID` (the vault) may stay.
 2. It finds the door. There is none: 404.
 3. It sends `X-Hero-Person` empty. **That is how a service knows that this is a stranger**, and not the machine itself.
 4. It passes the request on, and the answer back as it comes.
 
 It has no users, sessions, cookies or sign-in. Who somebody is, the router says; what they may do, the service.
 
-It is a Hero service as any other: one program (`hproxy`), its methods on `rpc_bin.sock`, and its screens inside the program.
+It is a Hero service as any other: one program, its methods on one socket, and its screens inside the program.
+
+## How far it is
+
+It is new, and it is in use: the website [bloodos.twin.tf](https://bloodos.twin.tf/) goes through it, with the Rust proxy before it for `https`.
+
+| Works | Not yet, or with care |
+|---|---|
+| doors of nine kinds, for http and WebSockets | certificates were tested against Let's Encrypt staging; no production certificate was asked for yet |
+| the same answers as the Rust proxy, on 306 requests | the TLS of Blood is not audited |
+| certificates that come and are renewed by themselves | TLS 1.3 only, and HTTP/1.1 only |
+| pages of a service on another Hero | WebSocket calls to another Hero go as a stranger |

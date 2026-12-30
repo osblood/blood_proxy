@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="A visitor comes to the proxy, which finds the door and passes the request on">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="500" fill="#0a0a0a"/>
+<rect x="20" y="20" width="85" height="24" fill="#ff4258"/>
+<text x="28" y="37" font-size="14" fill="#0a0a0a" font-weight="600">VISITORS</text>
+<rect x="330" y="20" width="68" height="24" fill="#ff4258"/>
+<text x="338" y="37" font-size="14" fill="#0a0a0a" font-weight="600">HPROXY</text>
+<rect x="660" y="20" width="188" height="24" fill="#ff4258"/>
+<text x="668" y="37" font-size="14" fill="#0a0a0a" font-weight="600">WHAT A DOOR LEADS TO</text>
+<rect x="20" y="90" width="210" height="76" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="34" y="116" font-size="15" fill="#f4f1ee" font-weight="600">A browser</text>
+<text x="34" y="139" font-size="13" fill="#c9c3bc">http, or https</text>
+<rect x="20" y="206" width="210" height="76" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="34" y="232" font-size="15" fill="#f4f1ee" font-weight="600">A gateway</text>
+<text x="34" y="255" font-size="13" fill="#c9c3bc">that has the certificate</text>
+<rect x="20" y="322" width="210" height="76" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="34" y="348" font-size="15" fill="#f4f1ee" font-weight="600">Another Hero</text>
+<text x="34" y="371" font-size="13" fill="#c9c3bc">over Mycelium</text>
+<rect x="330" y="58" width="250" height="380" rx="6" fill="#161413" stroke="#ff4258" stroke-width="2"/>
+<text x="344" y="84" font-size="15" fill="#f4f1ee" font-weight="600">One port, many names</text>
+<text x="344" y="107" font-size="13" fill="#c9c3bc"></text>
+<text x="344" y="127" font-size="13" fill="#c9c3bc">1  takes away all that</text>
+<text x="344" y="147" font-size="13" fill="#c9c3bc">   says who somebody is</text>
+<text x="344" y="167" font-size="13" fill="#c9c3bc"></text>
+<text x="344" y="187" font-size="13" fill="#c9c3bc">2  finds the door for</text>
+<text x="344" y="207" font-size="13" fill="#c9c3bc">   the name and path</text>
+<text x="344" y="227" font-size="13" fill="#c9c3bc"></text>
+<text x="344" y="247" font-size="13" fill="#c9c3bc">3  says to the service:</text>
+<text x="344" y="267" font-size="13" fill="#c9c3bc">   this is a stranger</text>
+<text x="344" y="287" font-size="13" fill="#c9c3bc"></text>
+<text x="344" y="307" font-size="13" fill="#c9c3bc">4  passes both ways as</text>
+<text x="344" y="327" font-size="13" fill="#c9c3bc">   it comes</text>
+<text x="344" y="347" font-size="13" fill="#c9c3bc"></text>
+<text x="344" y="367" font-size="13" fill="#c9c3bc">no door: 404</text>
+<polyline points="230,128 328,128" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="230,244 328,244" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="230,360 328,360" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="660" y="58" width="280" height="66" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="674" y="84" font-size="15" fill="#f4f1ee" font-weight="600">The router</text>
+<text x="674" y="107" font-size="13" fill="#c9c3bc">a page or API of a service</text>
+<polyline points="580,91 658,91" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<rect x="660" y="136" width="280" height="66" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="674" y="162" font-size="15" fill="#f4f1ee" font-weight="600">A service</text>
+<text x="674" y="185" font-size="13" fill="#c9c3bc">its pages, or its files</text>
+<polyline points="580,169 658,169" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<rect x="660" y="214" width="280" height="66" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="674" y="240" font-size="15" fill="#f4f1ee" font-weight="600">A web server</text>
+<text x="674" y="263" font-size="13" fill="#c9c3bc">http or https</text>
+<polyline points="580,247 658,247" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<rect x="660" y="292" width="280" height="66" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="674" y="318" font-size="15" fill="#f4f1ee" font-weight="600">Another Hero</text>
+<text x="674" y="341" font-size="13" fill="#c9c3bc">a service there, or its proxy</text>
+<polyline points="580,325 658,325" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<rect x="660" y="370" width="280" height="66" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="674" y="396" font-size="15" fill="#f4f1ee" font-weight="600">A folder</text>
+<text x="674" y="419" font-size="13" fill="#c9c3bc">files of this machine</text>
+<polyline points="580,403 658,403" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<text x="20" y="478" font-size="14" fill="#c9c3bc">A redirect is answered by the proxy itself.</text>
+</svg>

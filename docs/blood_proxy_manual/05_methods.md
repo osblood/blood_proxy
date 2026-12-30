@@ -1,6 +1,6 @@
 # The methods
 
-All that the program and the screens do, they do with these. Call them as JSON through the router:
+**All that the program and the screens do, they do with these.** Call them as JSON through the router:
 
 ```bash
 proxy() { curl -sS --unix-socket ~/hero/var/sockets/local/hero_router/rpc.sock \

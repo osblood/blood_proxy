@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="One loop owns the connections, workers do what has to wait">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="470" fill="#0a0a0a"/>
+<rect x="20" y="20" width="85" height="24" fill="#ff4258"/>
+<text x="28" y="37" font-size="14" fill="#0a0a0a" font-weight="600">COMES IN</text>
+<rect x="350" y="20" width="102" height="24" fill="#ff4258"/>
+<text x="358" y="37" font-size="14" fill="#0a0a0a" font-weight="600">ONE THREAD</text>
+<rect x="690" y="20" width="85" height="24" fill="#ff4258"/>
+<text x="698" y="37" font-size="14" fill="#0a0a0a" font-weight="600">GOES OUT</text>
+<rect x="20" y="58" width="240" height="80" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="34" y="84" font-size="15" fill="#f4f1ee" font-weight="600">http</text>
+<text x="34" y="107" font-size="13" fill="#c9c3bc">straight into the loop</text>
+<rect x="20" y="178" width="240" height="100" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="34" y="204" font-size="15" fill="#f4f1ee" font-weight="600">https</text>
+<text x="34" y="227" font-size="13" fill="#c9c3bc">four loops do the TLS,</text>
+<text x="34" y="247" font-size="13" fill="#c9c3bc">2,048 visitors each</text>
+<rect x="350" y="58" width="250" height="220" rx="6" fill="#161413" stroke="#ff4258" stroke-width="2"/>
+<text x="364" y="84" font-size="15" fill="#f4f1ee" font-weight="600">The loop</text>
+<text x="364" y="107" font-size="13" fill="#c9c3bc">up to 8,192 visitors</text>
+<text x="364" y="127" font-size="13" fill="#c9c3bc"></text>
+<text x="364" y="147" font-size="13" fill="#c9c3bc">reads, decides, passes on</text>
+<text x="364" y="167" font-size="13" fill="#c9c3bc">never waits for anybody</text>
+<text x="364" y="187" font-size="13" fill="#c9c3bc"></text>
+<text x="364" y="207" font-size="13" fill="#c9c3bc">has all doors in memory</text>
+<rect x="690" y="58" width="250" height="100" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="704" y="84" font-size="15" fill="#f4f1ee" font-weight="600">The router, sockets,</text>
+<text x="704" y="107" font-size="13" fill="#c9c3bc">and plain web servers:</text>
+<text x="704" y="127" font-size="13" fill="#c9c3bc">no worker needed</text>
+<rect x="690" y="198" width="250" height="100" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="704" y="224" font-size="15" fill="#f4f1ee" font-weight="600">128 workers</text>
+<text x="704" y="247" font-size="13" fill="#c9c3bc">pages and files of services,</text>
+<text x="704" y="267" font-size="13" fill="#c9c3bc">folders, https, DNS</text>
+<polyline points="260,98 348,98" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="260,228 348,228" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="600,108 688,108" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="600,248 688,248" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<rect x="20" y="326" width="93" height="24" fill="#ff4258"/>
+<text x="28" y="343" font-size="14" fill="#0a0a0a" font-weight="600">BESIDE IT</text>
+<rect x="20" y="360" width="290" height="84" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="34" y="386" font-size="15" fill="#f4f1ee" font-weight="600">WebSockets with calls</text>
+<text x="34" y="409" font-size="13" fill="#c9c3bc">a loop of their own, up to 1,024</text>
+<rect x="335" y="360" width="290" height="84" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="349" y="386" font-size="15" fill="#f4f1ee" font-weight="600">Certificates</text>
+<text x="349" y="409" font-size="13" fill="#c9c3bc">asks, keeps and renews</text>
+<rect x="650" y="360" width="290" height="84" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="664" y="386" font-size="15" fill="#f4f1ee" font-weight="600">Rows</text>
+<text x="664" y="409" font-size="13" fill="#c9c3bc">doors and listeners, in SQLite</text>
+</svg>
