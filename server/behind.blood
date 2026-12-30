@@ -1,4 +1,4 @@
-/// Calls to services, by a worker: as somebody nobody knows. Two ways to the same methods: the binary protocol for what
+/// Calls to services, by a worker: here as somebody nobody knows, on another Hero as our router. Two ways to the same methods: the binary protocol for what
 /// has bytes in it, and JSON at the router for what has to be written as JSON anyway.
 namespace proxy
 
@@ -25,10 +25,12 @@ pub layer Behind.On(sockets: str, kept: std.sync.Mutex<Map<str, Kept>>): Behind 
         let have = kept.with { mut m => if m.get_view(key) is .Some(k) && k.until > now { Option.Some(k.session.clone()) } else { Option.None } }
         if have is .Some(session) { return rpcbin.Peer { r#service: name.clone(), path: place, session } }
         let router = rpcbin.Peer { r#service: "hero_router", path: "$sockets/$LOCAL/hero_router/rpc_bin.sock", session: rpcbin.no_session() }
-        // The router makes the socket of a service on another Hero when we name that service.
+        // On another Hero we are our own router, and the grant it has there says what we may call: an anonymous
+        // session gets nothing of that grant. Only the domains `http` and `vfs` are ever called this way, for a door
+        // that somebody opened. The router makes the socket there when we name the service.
         let far = hero != LOCAL
         let ask = rpcbin.LocalSession {
-            r#service: name.clone(), hero: if far { .Some(hero.clone()) } else { .None }, anonymous: true,
+            r#service: name.clone(), hero: if far { .Some(hero.clone()) } else { .None }, anonymous: !far,
             clients: if far { [rpcbin.ClientVersion { r#service: name.clone(), commit: rpcbin.Bin { bytes: Vec.filled(20, 0) } }] } else { [] },
         }
         let opened = provide { rpcbin.Sessions.Remote(router) } { rpcbin.Sessions.session_open_local(ask)? }
