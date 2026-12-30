@@ -137,7 +137,10 @@ until("it is renewed by itself before its end", lambda: (n := shake("books.hero-
 subprocess.run(["hero_proc", "-q", "service", "stop", "pebble"], capture_output=True)
 before = shake("books.hero-test.org", roots)
 subprocess.run(["hero_proc", "-q", "service", "restart", "hproxy"], capture_output=True)
-until("after a restart it is there at once, from the disk", lambda: shake("books.hero-test.org", roots) == before and before, 20)
+t = time.time()
+while time.time() - t < 20 and not (before and shake("books.hero-test.org", roots) == before):
+    time.sleep(0.05)
+say(time.time() - t < 1.5, "after a restart it is there at once, from the disk", f"{time.time() - t:.1f} s")
 until("without the authority the renewal fails, and the certificate stays in use", lambda: state("books.hero-test.org") == "active" and error("books.hero-test.org"), 40)
 rpc("domain_remove", {"sid": sid})
 until("it goes with its door", lambda: "books.hero-test.org" not in certs() and shake("books.hero-test.org", None) is None, 15)

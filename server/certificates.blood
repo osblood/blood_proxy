@@ -178,16 +178,34 @@ priv fn missing(name: str, open: Vec<proxy.proxy.Listener>) -> Option<str> needs
     if there.is_empty() { .Some("the name has no DNS yet") } else { .None }
 }
 
+priv fn open_ones() -> str needs { Keeper } {
+    let all = [s.clone() for (s, _) in Keeper.open()]
+    all.sort_by { a, b => std.text.cmp(a, b) }
+    std.text.join(all, " ")
+}
+
+/// Until it is time to look again, or at once when a listener opens or closes: at a start the certificates on the disk
+/// are needed as soon as there is a listener for them. False: the server ends.
+priv fn wait_for_change(seen: str) -> bool needs { Keeper, std.tasks.Tasks, std.sys.Clock } {
+    let end = now_ms() + LOOK_AGAIN
+    while now_ms() < end {
+        if open_ones() != seen { return true }
+        if (try std.tasks.sleep(std.time.millis(50))) is .Err(_) { return false }
+    }
+    true
+}
+
 pub fn keep_certificates()
     needs { tls.Tls, Certs, Floor, Keeper, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
 {
     while !Floor.is_over() {
+        let seen = open_ones()
         try { look_after(Certs.folder(), Certs.authority())? } catch {
             rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("certificates: $text"),
             std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("certificates: $kind"),
             std.tasks.Cancelled => return,
         }
-        if (try std.tasks.sleep(std.time.millis(LOOK_AGAIN.to_i64()))) is .Err(_) { return }
+        if !wait_for_change(seen) { return }
     }
 }
 
