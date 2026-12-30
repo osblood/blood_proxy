@@ -25,7 +25,12 @@ pub layer Behind.On(sockets: str, kept: std.sync.Mutex<Map<str, Kept>>): Behind 
         let have = kept.with { mut m => if m.get_view(key) is .Some(k) && k.until > now { Option.Some(k.session.clone()) } else { Option.None } }
         if have is .Some(session) { return rpcbin.Peer { r#service: name.clone(), path: place, session } }
         let router = rpcbin.Peer { r#service: "hero_router", path: "$sockets/$LOCAL/hero_router/rpc_bin.sock", session: rpcbin.no_session() }
-        let ask = rpcbin.LocalSession { r#service: name.clone(), hero: if hero == LOCAL { .None } else { .Some(hero.clone()) }, anonymous: true }
+        // The router makes the socket of a service on another Hero when we name that service.
+        let far = hero != LOCAL
+        let ask = rpcbin.LocalSession {
+            r#service: name.clone(), hero: if far { .Some(hero.clone()) } else { .None }, anonymous: true,
+            clients: if far { [rpcbin.ClientVersion { r#service: name.clone(), commit: rpcbin.Bin { bytes: Vec.filled(20, 0) } }] } else { [] },
+        }
         let opened = provide { rpcbin.Sessions.Remote(router) } { rpcbin.Sessions.session_open_local(ask)? }
         let until = if opened.ends_at.secs > 0 && opened.ends_at.secs.to_u64() < now + SESSION_SECS { opened.ends_at.secs.to_u64() } else { now + SESSION_SECS }
         kept.with { mut m =>
