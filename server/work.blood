@@ -221,7 +221,7 @@ priv fn http_call(hero: str, name: str, path: str, go: Go, given: Out) needs { B
         let r = try { http_ask(peer, ask)? } catch {
             rpcbin.Fault { status, code, text, data } => {
                 let f = rpcbin.Fault { status, code, text, data }
-                if !is_unknown_session(f) || ask.upload is .Some(_) { fail f }
+                if !is_over(f, hero) || ask.upload is .Some(_) { fail f }
                 Behind.forget(hero, name)
                 peer = Behind.peer(hero, name)?
                 http_ask(peer, ask)?
@@ -251,7 +251,13 @@ priv fn http_call(hero: str, name: str, path: str, go: Go, given: Out) needs { B
             }
         } else if r.follow is .Some(id) { if !follow(hero, name, id, o) { return } }
         let _ = o.end()
-    } catch { rpcbin.Fault { text, .. } => nothing(text, "$hero/$name") }
+    } catch {
+        rpcbin.Fault { status, code, text, data } => {
+            // An upload is not sent again, but the next one gets a new session.
+            if is_over(rpcbin.Fault { status, code, text: text.clone(), data }, hero) { Behind.forget(hero, name) }
+            nothing(text, "$hero/$name")
+        },
+    }
 }
 
 @derive(std.Json)

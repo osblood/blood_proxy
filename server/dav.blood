@@ -104,7 +104,7 @@ pub fn vfs_call(hero: str, name: str, path: str, prefix: str, go: Go, o: Out) ne
         try { vfs_once(hero, name, path, prefix, go, o)? } catch {
             rpcbin.Fault { status, code, text, data } => {
                 let f = rpcbin.Fault { status, code, text, data }
-                if !is_unknown_session(f) { fail f }
+                if !is_over(f, hero) { fail f }
                 Behind.forget(hero, name)
                 vfs_once(hero, name, path, prefix, go, o)?
             },

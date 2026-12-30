@@ -47,8 +47,10 @@ pub layer Behind.On(sockets: str, kept: std.sync.Mutex<Map<str, Kept>>): Behind 
 
 pub fn no_sessions() -> std.sync.Mutex<Map<str, Kept>> { std.sync.Mutex.new(Map.new()) }
 
-/// Whether a fault says that our session is over: then once more with a new one.
-pub fn is_unknown_session(f: rpcbin.Fault) -> bool { f.code == -32053 }
+/// Whether a new session can help: then once more with that. Ours is over, or nobody is behind the socket of a service
+/// on another Hero: the router makes that socket when we ask for a session, and after a restart of the router it is gone.
+/// Nothing was sent in either case. The socket of a service of this Hero is its own, so there it does not help.
+pub fn is_over(f: rpcbin.Fault, hero: str) -> bool { f.code == -32053 || f.status == 8 && hero != LOCAL }
 
 pub struct Heard { pub status: u16, pub headers: Vec<Header>, pub body: str }
 

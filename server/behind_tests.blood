@@ -1,0 +1,10 @@
+namespace proxy
+
+test "a new session is asked for when ours is over, or when the way to another Hero is gone" {
+    let unknown = rpcbin.Fault { status: 1, code: -32053, text: "unknown session" }
+    let down = rpcbin.Fault { status: 8, code: -32058, text: "x does not answer" }
+    let theirs = rpcbin.Fault { status: 1, code: -32000, text: "no" }
+    assert is_over(unknown, LOCAL) && is_over(unknown, "builder")
+    assert is_over(down, "builder") && !is_over(down, LOCAL)
+    assert !is_over(theirs, "builder") && !is_over(theirs, LOCAL)
+}
