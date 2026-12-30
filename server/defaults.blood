@@ -11,7 +11,7 @@ priv const SHORT: [(str, str); 37] = [
     ("codescalers0", "/hero_codescalers/admin"), ("components", "/hero_ui/ui"), ("db", "/hero_db/ui"), ("db0", "/hero_db/admin"),
     ("desktop", "/hero_desktop/ui"), ("doc_generator0", "/hero_doc_generator/admin"), ("education", "/education/ui"), ("edutribe", "/edutribe/ui"),
     ("embedder_provider0", "/hero_provider_embedder/admin"), ("foundry0", "/hero_foundry/admin"), ("geomind0", "/geomind_simulator/web"),
-    ("granite0", "/granite_simulator/web"), ("hetzner", "/hero_hetzner/ui"), ("indexer", "/hero_indexer/ui"), ("indexer0", "/hero_indexer/admin"),
+    ("example0", "/hero_example/web"), ("hetzner", "/hero_hetzner/ui"), ("indexer", "/hero_indexer/ui"), ("indexer0", "/hero_indexer/admin"),
     ("kimi0", "/hero_kimi/web"), ("livekit", "/hero_livekit/ui"), ("livekit0", "/hero_livekit/web"), ("office", "/hero_office/ui"),
     ("office0", "/hero_office/web"), ("orchestrator0", "/hero_orchestrator/admin"), ("os", "/hero_os/ui"), ("planner0", "/hero_planner/web"),
     ("proc0", "/hero_proc/admin"), ("router", "/hero_router/ui"), ("router0", "/hero_router/admin"), ("service0", "/hero_service/web"),
