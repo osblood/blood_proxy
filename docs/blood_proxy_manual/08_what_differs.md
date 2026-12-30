@@ -15,7 +15,7 @@ The contract is the same, and so is each method id. [The comparison](../../compa
 
 | What | Rust | Blood |
 |---|---|---|
-| default doors | also those that a newer version adds, at each start | made at the first start only |
+| default doors | brought up to date at each start with those of the program | made at the first start only |
 | the path in the URL of a door that also has `strip_prefix` | forgotten | goes before the rest, as without `strip_prefix` |
 | `socket` with a path that is not whole | below the folder where the program was started | below the sockets folder |
 | headers of one connection (`TE`, `Keep-Alive`, those named in `Connection`), and names with `_` | go on to the target | do not |
@@ -24,7 +24,7 @@ The contract is the same, and so is each method id. [The comparison](../../compa
 | `/` with another method than `GET` | 405 for many doors | what the target says |
 | redirects | may be remembered | `no-store`, for a door can be moved |
 | packing | brotli and gzip, everything | gzip, and only text of 860 bytes and more |
-| the log | every request | answers of 400 and above |
+| the log | nearly every request, who answered it, and a line when one takes longer than 10 seconds | answers of 400 and above |
 | certificates of an `https` target | the roots in the program | the roots of the system |
 
 Blood is a young language, and its TLS was not looked at by others yet. For an `https` door over the internet that matters; the way in from a gateway does not use it.

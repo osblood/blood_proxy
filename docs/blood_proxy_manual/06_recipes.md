@@ -16,7 +16,7 @@ proxy domain_add '{"params":{"domain":"shop.localhost","target_type":"http","tar
 
 ## One service on a public name
 
-The first door gives one service, the second closes the rest of the name:
+The first door gives one service. The second closes all other names of `example.com`:
 
 ```bash
 proxy domain_add '{"params":{"domain":"code.example.com","target_type":"router_ui","target":"unix:hero_router/rpc.sock","strip_prefix":"/local/hero_code/ui","rewrite":"mount","allowed_services":"hero_code"}}'
