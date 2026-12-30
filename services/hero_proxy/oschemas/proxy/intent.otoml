@@ -1,0 +1,590 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "hero_proxy"
+domain  = "proxy"
+summary = "HTTP reverse proxy, service discovery, and door management for the Hero ecosystem"
+source_hash = "sha256:bf2a817bc867db1ec834ad4badfb8bb2b75ebf963e3726a47708f03ee4920ae2"
+
+purposes = [
+  "Add a new domain route pointing to a local socket",
+  "Stop the endpoint for the hero_api service",
+  "Apply the proxy configuration from the backup directory",
+  "List all available Unix sockets for proxy targets",
+  "How can I see which services are running?",
+  "Is Mycelium running and reachable?",
+  "Which listeners are currently active?",
+  "Requests to my domain are returning 503",
+  "The proxy is not forwarding to the backend",
+  "My custom domain routes are not working",
+  "I need to make the proxy route traffic to a new service",
+  "I want to verify the proxy health with a diagnostic",
+  "Make my website accessible through the proxy",
+  "Create a domain route that redirects to an external site",
+  "Reconfigure the reverse proxy for the new deployment",
+  "Check listener binding status",
+  "Plan the proxy domain routes for a new environment",
+  "Stop endpoint hero_worker and start it again",
+  "After deployment, run the proxy diagnostics",
+  "Update the proxy setting for owner context migration",
+]
+
+[[method]]
+name    = "domain_route_get"
+summary = "Load a single `DomainRoute` by SmartID"
+purposes = [
+  "Fetch the domain route with id abc123",
+  "What is the target type for domain route id xyz?",
+  "Why does the domain route fetch return an error?",
+  "I want to inspect the target field of a domain route",
+]
+
+[[method]]
+name    = "domain_route_set"
+summary = "Create or update a `DomainRoute` (upsert)"
+purposes = [
+  "The domain route creation gave a validation error",
+  "I need to change the path prefix of a domain route",
+  "Why did my domain route update fail to save",
+  "How come my domain route set request returns an error",
+]
+
+[[method]]
+name    = "domain_route_delete"
+summary = "Delete a `DomainRoute` by SmartID"
+purposes = [
+  "Delete the domain route with sid def456",
+  "Is there a way to remove a domain route?",
+  "The old domain route is still serving traffic after I removed it",
+  "Need to clean up outdated domain routes",
+  "Remove the domain route for old-app.example.com",
+]
+
+[[method]]
+name    = "domain_route_list"
+summary = "Return an **array of strings, each a `DomainRoute` SmartID (sid)**"
+purposes = [
+  "List all domain route sids",
+  "How many domain routes are configured?",
+  "I only see a few domain routes but expected many",
+  "Give me the identifiers of every domain route",
+  "Fetch all domain route sids for automation",
+]
+
+[[method]]
+name    = "domain_route_list_full"
+summary = "Return every `DomainRoute` **fully hydrated** (the whole object each)"
+purposes = [
+  "Show me all domain routes with their full details",
+  "What are the complete configurations of all domain routes?",
+  "The full domain route list is incomplete, some fields are missing",
+  "Want to dump all domain route configurations",
+  "Retrieve every domain route with all fields",
+]
+
+[[method]]
+name    = "domain_route_exists"
+summary = "Cheap existence check by SmartID"
+purposes = [
+  "Verify if domain route with sid ghi789 exists",
+  "Does a domain route for example.com already exist?",
+  "The specific route I am trying to use does not seem to exist",
+  "Need to verify whether a specific route is already defined",
+  "Test existence of domain route for app.example.com",
+]
+
+[[method]]
+name    = "domain_route_find"
+summary = "Filter `DomainRoute` rows by field value"
+purposes = [
+  "Find domain routes by target type socket",
+  "How do I search for domain routes pointing to a specific target?",
+  "The filter for domain routes is returning too many results",
+  "Need to find domain routes that belong to a particular service",
+  "Look up domain routes with enabled false for maintenance",
+]
+
+[[method]]
+name    = "domain_route_page"
+summary = "One WINDOW of `DomainRoute` SmartIDs"
+purposes = [
+  "I need to start reading domain routes from offset 50",
+  "Can I paginate through the domain route list?",
+  "Why did the domain route page only give me 30 sids",
+  "I want to filter domain routes by enabled status while paginating",
+  "Request a page of 50 domain route sids starting from offset 100",
+]
+
+[[method]]
+name    = "domain_route_page_full"
+summary = "One WINDOW of `DomainRoute` rows, hydrated"
+purposes = [
+  "Show me the next page of full domain route objects",
+  "What page limit is enforced for domain route page full?",
+  "The page of domain routes is empty even though there are entries",
+  "Show me a window of domain routes with complete details",
+  "Tell me the total number of domain routes before I paginate",
+]
+
+[[method]]
+name    = "listener_get"
+summary = "Load a single `Listener` by SmartID"
+purposes = [
+  "Fetch the listener with sid jkl012",
+  "What address is listener sid mno345 bound to?",
+  "Check the address of listener with sid def456",
+  "Want to see the details of a specific listener",
+  "Get listener details for [::]:8080",
+]
+
+[[method]]
+name    = "listener_set"
+summary = "Create or update a `Listener` (upsert)"
+purposes = [
+  "The listener I tried to create is already in use",
+  "I need to make a listener start automatically on boot",
+  "Why does my new listener fail to bind on startup",
+  "Need to add a listener for external HTTPS traffic",
+  "Set listener for address 0.0.0.0:443 with TLS termination",
+]
+
+[[method]]
+name    = "listener_delete"
+summary = "Delete a `Listener` by SmartID"
+purposes = [
+  "Delete the listener with sid pqr678",
+  "Is it safe to remove a listener while it is active?",
+  "The listener I deleted is still showing in the status",
+  "Want to remove the old listener on port 3000",
+  "Remove listener for 192.168.1.1:8080 from the proxy",
+]
+
+[[method]]
+name    = "listener_list"
+summary = "Return an **array of strings, each a `Listener` SmartID (sid)**"
+purposes = [
+  "List all listener sids",
+  "How many listeners are currently defined?",
+  "The listener list is not showing all configured listeners",
+  "Need to get the identifiers of all listeners",
+  "Fetch all listener sids from the proxy",
+]
+
+[[method]]
+name    = "listener_list_full"
+summary = "Return every `Listener` **fully hydrated** (the whole object each)"
+purposes = [
+  "Display all listeners with full configuration",
+  "Where are the complete settings of all listeners?",
+  "I want to see all listeners with full configuration for debugging",
+  "Want to backup all listener configurations",
+  "The listener list full call returns an empty array",
+]
+
+[[method]]
+name    = "listener_exists"
+summary = "Cheap existence check by SmartID"
+purposes = [
+  "Verify if listener with sid stu901 exists",
+  "Check if there is a listener bound to address 0.0.0.0:8080",
+  "The listener does not exist in the system",
+  "Need to confirm that a specific listener is configured",
+  "Is there a listener on address 0.0.0.0:9090",
+]
+
+[[method]]
+name    = "listener_find"
+summary = "Filter `Listener` rows by field value"
+purposes = [
+  "Search for listeners by enabled status true",
+  "Search for listeners that are enabled",
+  "The listener filter is not returning any results",
+  "I want to find listeners that start automatically",
+  "Look up listeners with TLS termination enabled",
+]
+
+[[method]]
+name    = "listener_page"
+summary = "One WINDOW of `Listener` SmartIDs"
+purposes = [
+  "I need to paginate through listener sids starting from zero",
+  "Is there pagination for the listener list?",
+  "How many listeners are on the current page",
+  "Want to paginate through listeners",
+  "Get a page of 100 listener sids starting from offset 0",
+]
+
+[[method]]
+name    = "listener_page_full"
+summary = "One WINDOW of `Listener` rows, hydrated"
+purposes = [
+  "Display the next page of full listener objects",
+  "Can you show the next listener page?",
+  "The listener page is returning fewer items than expected",
+  "Give me a window of listeners with complete details",
+  "The window of listeners returned nothing",
+]
+
+[[method]]
+name    = "setting_get"
+summary = "Load a single `Setting` by SmartID"
+purposes = [
+  "I need to read a setting by its key",
+  "Can I see the value of a specific proxy setting?",
+  "Why did the setting key return blank",
+  "Need to read a specific proxy setting",
+  "Load the setting with a specific key",
+]
+
+[[method]]
+name    = "setting_set"
+summary = "Create or update a `Setting` (upsert)"
+purposes = [
+  "Trying to set a new setting but got duplicate key",
+  "Change the value of an existing proxy setting",
+  "Set a new proxy configuration value",
+  "Set a proxy setting to a boolean value",
+]
+
+[[method]]
+name    = "setting_delete"
+summary = "Delete a `Setting` by SmartID"
+purposes = [
+  "Is it allowed to delete a proxy setting?",
+  "Remove an old proxy setting that is obsolete",
+  "Clear an old proxy setting by its key",
+]
+
+[[method]]
+name    = "setting_list"
+summary = "Return an **array of strings, each a `Setting` SmartID (sid)**"
+purposes = [
+  "Get all setting identifiers for the proxy",
+  "I need the count of all proxy settings",
+  "Not all proxy settings appear in the list",
+  "Give me the sids of all proxy settings",
+  "Fetch all setting sids for the proxy",
+]
+
+[[method]]
+name    = "setting_list_full"
+summary = "Return every `Setting` **fully hydrated** (the whole object each)"
+purposes = [
+  "Show me every proxy setting key and value",
+  "Display all proxy settings with their current values",
+  "The full list of proxy settings is missing some",
+  "Want to export all proxy settings",
+  "Fetch every setting object from the proxy",
+]
+
+[[method]]
+name    = "setting_exists"
+summary = "Cheap existence check by SmartID"
+purposes = [
+  "Check if a setting key is defined in the proxy",
+  "I need to verify a setting exists before updating it",
+  "The existence check for a setting returned false",
+  "Verify that the proxy setting key exists",
+  "Confirm that a specific setting key is present",
+]
+
+[[method]]
+name    = "setting_find"
+summary = "Filter `Setting` rows by field value"
+purposes = [
+  "filter settings where key starts with owner",
+  "how do I find a setting by partial key?",
+  "I cannot recall the exact setting key",
+  "need to locate a setting with specific prefix",
+  "find sids of settings where key contains context",
+]
+
+[[method]]
+name    = "setting_page"
+summary = "One WINDOW of `Setting` SmartIDs"
+purposes = [
+  "Paginate through the proxy setting sids",
+  "Fetch a chunk of setting sids from the proxy",
+  "The proxy setting list is huge, need pagination",
+  "Step through proxy settings one page at a time",
+  "Get the first 50 setting sids from the proxy",
+]
+
+[[method]]
+name    = "setting_page_full"
+summary = "One WINDOW of `Setting` rows, hydrated"
+purposes = [
+  "Retrieve a window of complete setting objects",
+  "The setting window returned fewer objects than requested",
+  "Get a batch of full setting objects",
+]
+
+[[method]]
+name    = "publishable_list"
+summary = "Which services of this Hero can be behind an http_rpc or vfs door"
+purposes = [
+  "which services can I publish through the proxy",
+  "what target type does a service need for its door",
+  "list the services that have web pages or files to show",
+]
+
+[[method]]
+name    = "service_list"
+summary = "Scan+probe $PATH_SOCKETS"
+purposes = [
+  "probe all sockets for their status",
+  "I need a report of every service behind the proxy",
+  "show me which services are reachable through the proxy",
+  "scan the socket directory for active services",
+]
+
+[[method]]
+name    = "socket_list"
+summary = "Abs socket paths under $PATH_SOCKETS"
+purposes = [
+  "list all Unix sockets in the proxy",
+  "which sockets does the proxy see?",
+  "I need to see the socket paths available",
+  "need to know the exact paths of all sockets",
+  "show me the socket files under /var/run/hero",
+]
+
+[[method]]
+name    = "endpoint_stop"
+summary = "Admin"
+purposes = [
+  "Take the notification endpoint out of service",
+  "Deactivate the chat service endpoint",
+  "Stop the log aggregator endpoint",
+  "Stop accepting requests on the upload endpoint",
+]
+
+[[method]]
+name    = "endpoint_start"
+summary = "Admin"
+purposes = [
+  "Reactivate the payment gateway endpoint",
+  "Start the real-time chat endpoint",
+]
+
+[[method]]
+name    = "endpoint_list_stopped"
+summary = ""
+purposes = [
+  "which proxy endpoints are currently stopped?",
+  "I want to see all stopped proxy endpoints",
+  "need to know which endpoints are not running",
+  "Which endpoints are currently offline",
+]
+
+[[method]]
+name    = "domain_list"
+summary = "Priority desc"
+purposes = [
+  "list all domain routes",
+  "give me the full list of domain routes",
+  "I want to review all routing rules",
+  "show me every domain route and its priority",
+]
+
+[[method]]
+name    = "domain_get"
+summary = ""
+purposes = [
+  "get domain route details for sid abc123",
+  "how do I look up a specific domain route?",
+  "retrieve the configuration for domain route sid xyz",
+  "need to inspect the route for mydomain.com",
+  "show me the domain route with sid xyz",
+]
+
+[[method]]
+name    = "domain_add"
+summary = "Admin"
+purposes = [
+  "add a new domain route for app.example.com",
+  "how do I create a routing rule for a new domain?",
+  "configure a domain route for my new site",
+  "need to set up a route for my custom domain",
+  "create a domain route pointing to socket myservice",
+]
+
+[[method]]
+name    = "domain_update"
+summary = "Admin"
+purposes = [
+  "update the target of domain route sid123",
+  "change the target socket of domain route xyz",
+  "the domain route has the wrong target address",
+  "Modify the priority of domain route example.com",
+  "set a new priority for domain route xyz",
+]
+
+[[method]]
+name    = "domain_remove"
+summary = "Admin"
+purposes = [
+  "purge the domain route for staging.example.com",
+  "delete the route for my retired domain",
+  "I have an old domain route that should be gone",
+  "need to clean up unused domain routes",
+  "remove the domain route that is no longer used",
+]
+
+[[method]]
+name    = "listener_add"
+summary = "Admin"
+purposes = [
+  "add a new listener on port 8080",
+  "how do I create a new listener for incoming connections?",
+  "open a new listener on port 9000",
+  "need to set up a listener for HTTPS traffic",
+  "create listener on [::]:443 with TLS",
+]
+
+[[method]]
+name    = "listener_remove"
+summary = "Admin"
+purposes = [
+  "remove the listener on port 8080",
+  "how do I delete a listener?",
+  "the listener on port 9090 is no longer needed",
+  "need to unbind and remove an old listener",
+  "delete listener sid xyz",
+]
+
+[[method]]
+name    = "listener_status"
+summary = ""
+purposes = [
+  "check status of all listeners",
+  "which listeners are currently active?",
+  "report on every listener and whether it is bound",
+  "list all listeners with their status",
+]
+
+[[method]]
+name    = "listener_start"
+summary = "Admin"
+purposes = [
+  "activate the listener with sid xyz",
+  "how do I bind a listener that was added?",
+  "the listener is configured but not bound yet",
+  "need to activate the new listener immediately",
+  "Make the listener with sid xyz active",
+]
+
+[[method]]
+name    = "certificate_list"
+summary = "The Let's Encrypt certificates of the HTTPS listeners, per door name"
+purposes = [
+  "Does my domain have a certificate?",
+  "Why is there no HTTPS on my new domain name?",
+  "Show the state of the Let's Encrypt certificates",
+  "Which certificates failed to renew?",
+  "Is the certificate of books.example.com active?",
+]
+
+[[method]]
+name    = "mycelium_info"
+summary = "Errors in-band (available=false)"
+purposes = [
+  "check mycelium availability",
+  "is mycelium available on this node?",
+  "mycelium seems to be down",
+  "need to verify mycelium network status",
+  "show me mycelium info for this proxy",
+]
+
+[[method]]
+name    = "diag_run"
+summary = ""
+purposes = [
+  "run proxy diagnostics",
+  "what diagnostic tests are available?",
+  "the proxy is having issues, I need to diagnose",
+  "need to check the health of the proxy",
+  "execute full diagnostic suite",
+]
+
+[[method]]
+name    = "diag_port_check"
+summary = "TCP 127.0.0.1 (300ms each"
+purposes = [
+  "test if port 5000 is listening on localhost",
+  "verify that port 3000 accepts TCP connections",
+  "Test if TCP 443 on localhost responds",
+  "Verify that localhost:8080 is listening",
+]
+
+[[method]]
+name    = "settings_get"
+summary = "Admin"
+purposes = [
+  "what is the current value of the migration setting?",
+  "how do I read a specific setting value?",
+  "I need the value of a setting but I don't know it",
+  "need to retrieve the owner context migration flag",
+  "show me the flag that controls context migration",
+]
+
+[[method]]
+name    = "settings_set"
+summary = "Admin"
+purposes = [
+  "change the migration flag to true",
+  "update the proxy setting for owner context",
+  "Update the proxy configuration value for key",
+  "set a proxy setting to a new value",
+  "the migration setting should be false now",
+]
+
+[[method]]
+name    = "settings_list"
+summary = "Admin"
+purposes = [
+  "list all proxy settings",
+  "display every setting with its value",
+  "I need to see all configured settings",
+  "need to audit current proxy settings",
+  "show me all settings and their values",
+]
+
+[[method]]
+name    = "export"
+summary = "Write every record of this domain's rootobjects to `<dir>/<Type>/<sid>.otoml` (OTOML, sid = file"
+purposes = [
+  "save the entire proxy configuration to a folder",
+  "how do I backup all proxy settings and routes?",
+  "Write the entire proxy configuration to disk",
+  "dump the proxy state to /var/backups/proxy",
+  "write proxy data to directory /var/backup/proxy",
+]
+
+[[method]]
+name    = "seed"
+summary = "Load a corpus directory (`<dir>/<Type>/<sid>.otoml`) into this domain through the same write path as"
+purposes = [
+  "Restore proxy routes and listeners from a snapshot",
+  "recover the proxy state from an exported snapshot",
+  "apply the saved proxy configuration from /tmp/corpus",
+]
+
+[[method]]
+name    = "apply"
+summary = "Converge this domain on the corpus at `<dir>/<Type>/<sid>.otoml`"
+purposes = [
+  "Sync the proxy routes with the source directory",
+  "How do I synchronize the proxy configuration with a folder?",
+  "converge the proxy state with the source directory",
+  "Make the proxy match the configuration directory",
+  "Converge the proxy state with a backup directory",
+]
+
+[[method]]
+name    = "plan"
+summary = "What `apply` WOULD do with the corpus at `<dir>`, without writing anything"
+purposes = [
+  "show me what the proxy config apply would change from the saved directory",
+  "will the domain routes from the backup folder override my current ones",
+]

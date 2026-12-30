@@ -1,0 +1,61 @@
+# hero_proxy.proxy — RPC input structs
+
+DomainAdd = {
+  domain:            str         # case-folded; unique with path_prefix
+  path_prefix?:      str         # ?|"/"=whole host
+  target_type:       TargetType
+  target:            str
+  strip_prefix?:     str
+  rewrite?:          DoorRewrite # router_ui only; ?="mount"
+  home_path?:        str
+  unavailable_note?: str
+  response_headers?: str         # newline "Name: val"
+  https_redirect?:   bool        # inert; ?=false
+  auth_mode?:        AuthMode    # ?="none"
+  browse?:           bool        # ?=false
+  enabled?:          bool        # ?=true
+  priority?:         i64         # ?=100
+  notes?:            str
+  allowed_services?: str         # csv router svcs; ?=all
+  allowed_methods?:  str         # csv svc.domain.method|svc.domain.*; ?=all | http_rpc: ?=no WebSocket
+  context?:          i64         # pinned X-VID; ?=passthrough
+  service?:          str         # owning Hero svc; ?=operator-managed
+}
+
+# ?=unchanged on all optional fields
+DomainUpdate = {
+  sid:               str
+  domain?:           str
+  path_prefix?:      str         # ""|"/"=whole host
+  target_type?:      TargetType
+  target?:           str
+  strip_prefix?:     str
+  rewrite?:          DoorRewrite
+  home_path?:        str
+  unavailable_note?: str
+  response_headers?: str         # ""/blank=clear; else replaces list
+  https_redirect?:   bool
+  auth_mode?:        AuthMode
+  browse?:           bool
+  enabled?:          bool
+  priority?:         i64
+  notes?:            str
+  allowed_services?: str         # ""=all
+  allowed_methods?:  str         # ""=all
+  context?:          i64         # >=0=pin, <0=clear
+  service?:          str         # ""=release to operator
+}
+
+ListenerAdd = {
+  address:                  str  # numeric "host:port" (e.g. "[::]:8080"); unique
+  enabled?:                 bool # ?=true
+  auto_start?:              bool # ?=true
+  notes?:                   str
+  tls?:                     ListenerTls # ?=cleartext
+  tls_terminated_upstream?: bool # ?=false
+}
+
+SettingsSet = {
+  key:   str # nonblank
+  value: str
+}

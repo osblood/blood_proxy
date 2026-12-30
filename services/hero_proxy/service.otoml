@@ -1,0 +1,27 @@
+O:
+format      = "hero.service/1"
+name        = "hero_proxy"
+title       = "Hero Proxy"
+line        = "Give services a web address, with open or denied doors"
+description = "HTTP reverse proxy for Hero services — scans Unix sockets and routes requests."
+status      = "ok"
+
+[[programs]]
+name = "hero_proxy"
+kind = "daemon"
+dir  = "crates/hero_proxy_server"
+
+[[uis]]
+name  = "ui"
+kind  = "dioxus"
+dir   = "crates/hero_proxy_ui"
+title = "Hero Proxy"
+
+[[uis]]
+name  = "admin"
+kind  = "dioxus"
+dir   = "crates/hero_proxy_admin"
+title = "Hero Proxy"
+
+[run]
+args        = ["--server"]

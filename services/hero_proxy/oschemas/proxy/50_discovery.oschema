@@ -1,0 +1,30 @@
+# hero_proxy.proxy — on-demand discovery, diagnostics & Mycelium status
+
+ServiceInfo = {
+  name:        str           # socket basename
+  socket_path: str           # abs Unix socket under $PATH_SOCKETS
+  context?:    str           # ?=default
+  socket_type: SocketType
+  status:      ServiceStatus
+}
+
+# A service of this Hero that can be behind a door.
+Publishable = {
+  service: str
+  types:   [TargetType] # http_rpc | vfs, for DomainAdd.target_type; target=service
+}
+
+DiagTest = {
+  category: DiagCategory
+  name:     str
+  ok:       bool
+  detail:   str # ""=none
+}
+
+MyceliumInfo = {
+  available:    bool
+  ipv6?:        str
+  subnet?:      str
+  node_pubkey?: str
+  error?:       str # when available=false
+}

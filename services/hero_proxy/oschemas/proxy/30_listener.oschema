@@ -1,0 +1,25 @@
+# hero_proxy.proxy — listeners & their certificates
+
+# Listener [rootobject]
+Listener = {
+  address:                 str  # "host:port"
+  enabled:                 bool
+  auto_start:              bool # bind on startup
+  notes?:                  str
+  tls?:                    ListenerTls # ?=cleartext
+  tls_terminated_upstream: bool # behind TLS front; https scheme for URLs/cookies, no X-Hero-Source
+}
+
+ListenerStatus = {
+  sid:     str  # Listener.sid
+  address: str  # "host:port"
+  active:  bool # currently bound
+}
+
+Certificate = {
+  domain:     str              # name of a door
+  state:      CertificateState
+  staging:    bool             # of the test CA
+  changed_at: otime
+  error?:     str              # last failure; an active one stays in use
+}

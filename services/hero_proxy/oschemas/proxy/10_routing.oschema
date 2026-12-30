@@ -1,0 +1,25 @@
+# hero_proxy.proxy — DomainRoute [rootobject]
+
+# DomainRoute [rootobject]
+DomainRoute = {
+  domain:            str         # case-folded; unique with path_prefix
+  path_prefix?:      str         # ?|"/"=whole host; longest segment-boundary match wins
+  target_type:       TargetType
+  target:            str         # socket name | URL | abs dir | mycelium ipv6/64hex[:port]
+  strip_prefix?:     str         # stripped before forward; router_ui rewrite param; ?=none
+  rewrite?:          DoorRewrite # router_ui only; ?="mount"
+  home_path?:        str         # "/" -> 303 same-origin path; ?=none
+  unavailable_note?: str         # HTML-escaped note on unavailable page; ?=none
+  response_headers?: str         # newline "Name: val" (max 32 lines/8KiB; no hop-by-hop/content-*/location/vary/set-cookie); ?=passthrough
+  allowed_services?: str         # csv router svcs for router_ui (403 others; own svc always ok); ?=all
+  allowed_methods?:  str         # csv svc.domain.method|svc.domain.* router_ui forwards on /<node>/<svc>/api/ (403 others); ?=all | http_rpc: own svc only, opens a WebSocket for these calls+streams; ?=no WebSocket
+  context?:          i64         # pinned X-VID; ?=passthrough
+  https_redirect:    bool        # cleartext off the box gets a 308 to https (X-Forwarded-Proto believed from a configured front only)
+  auth_mode:         AuthMode
+  browse:            bool        # target_type="dir" dir listing when no index.html
+  enabled:           bool        # false=disabled
+  priority:          i64         # higher wins on overlap
+  notes?:            str
+  service?:          str         # owning Hero svc; ?=operator-managed (untouched by reconcile)
+}
+

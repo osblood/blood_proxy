@@ -1,0 +1,29 @@
+O:
+format  = "hero.intent/1"
+level   = "module"
+module  = "hero_proxy"
+summary = "HTTP/HTTPS reverse proxy for Hero services — scans Unix sockets and routes requests"
+source_hash = "sha256:606539060146226c6b1541a086990594fafea9b461537805edaddf9fa77a8875"
+
+purposes = [
+  "add a route to hero_proxy for my backend service",
+  "restart hero_proxy to apply new SSL certificate",
+  "set up hero_proxy with OIDC authentication",
+  "configure hero_proxy to proxy hero_communicator",
+  "how do I add a new domain to hero_proxy?",
+  "why is hero_proxy returning a 502 error?",
+  "what authentication methods does hero_proxy support?",
+  "connections through hero_proxy are timing out",
+  "hero_proxy returns 401 even with valid credentials",
+  "my service behind hero_proxy is returning 503 errors",
+  "expose my internal service through hero_proxy",
+  "require OIDC login for all hero_proxy routes",
+  "what does hero_proxy do in the Hero stack?",
+  "get started with hero_proxy as a reverse proxy",
+  "check hero_proxy status and active routes",
+  "update hero_proxy configuration without restart",
+  "route API calls to hero_agent through hero_proxy",
+  "view hero_proxy routes in the admin UI",
+  "script adding routes to hero_proxy during deployment",
+  "automate hero_proxy restart when new Unix sockets appear",
+]

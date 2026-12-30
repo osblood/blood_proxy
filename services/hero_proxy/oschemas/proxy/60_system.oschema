@@ -1,0 +1,10 @@
+# hero_proxy.proxy — Setting [rootobject] & system RPC outputs (Setting reads admin-only)
+
+# Setting [rootobject]
+# Known keys: owner_context_migrated (the owner-context hold marker)
+Setting = {
+  key:   str # unique
+  value: str
+}
+
+

@@ -1,0 +1,24 @@
+# hero_proxy.proxy — shared enums
+
+# socket=$PATH_SOCKETS | router_ui=hero_router front (rewrite+strip_prefix) | redirect=303 all paths to abs http(s) URL | mycelium=<ipv6>|<64hex>[:port] (default :8080) | dir=abs static tree | http_rpc=<service>|<hero>/<service> that answers the domain http | vfs=the same, its domain vfs: WebDAV+HTTP, read only, as a visitor
+TargetType = "socket" | "http" | "https" | "router_ui" | "redirect" | "mycelium" | "dir" | "http_rpc" | "vfs"
+
+# router_ui path rewrite (param in strip_prefix; ?=mount):
+# mount=prepend strip_prefix (X-Forwarded-Prefix="") | segment=insert after 1st seg ("/" local) | api=verbatim /<svc>/api/.. (strip_prefix="", *.localhost CORS) | mount_all=prepend all paths (strip_prefix!="")
+DoorRewrite = "mount" | "segment" | "api" | "mount_all"
+
+# none=open | deny=fail-closed. bearer|oauth|signature|passwd|code are LEGACY: removed sign-in modes, kept only so rows older builds stored still decode and list. The door always refuses them with 403 and the write calls refuse them as new values; the operator moves the row to none or deny.
+AuthMode = "none" | "deny" | "bearer" | "oauth" | "signature" | "passwd" | "code"
+
+# acme=Let's Encrypt, one certificate per public door name, asked and renewed by itself; port 443 | acme_staging=its test CA (not trusted by browsers, high limits)
+ListenerTls = "acme" | "acme_staging"
+
+# waiting=no DNS yet, or asked | failed=asked again within 15 min
+CertificateState = "waiting" | "active" | "failed"
+
+SocketType = "http" | "openrpc"
+
+# unknown=not probed
+ServiceStatus = "ok" | "unreachable" | "error" | "unknown"
+
+DiagCategory = "port" | "listener" | "http_forward"

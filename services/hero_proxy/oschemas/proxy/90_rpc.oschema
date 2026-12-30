@@ -1,0 +1,38 @@
+# hero_proxy.proxy — custom RPCs (admin-only writes & secret reads; -32001 Forbidden/-32002 NotFound/-32602 InvalidParams/-32603 Internal)
+
+service HeroProxyService {
+  version:     "0.2.0"
+  description: "HTTP reverse proxy, service discovery, and door management for the Hero ecosystem"
+
+  # ── discovery & endpoints ──────────────────────────────────────────────────
+  service_list()            -> [ServiceInfo]                         # scan+probe $PATH_SOCKETS
+  socket_list()             -> [str]                                 # abs socket paths under $PATH_SOCKETS
+  publishable_list()        -> [Publishable] error: Forbidden        # admin; asks every running service
+  endpoint_stop(name: str)  -> str error: Forbidden | InvalidParams  # admin; answers 503; returns name
+  endpoint_start(name: str) -> str error: Forbidden | InvalidParams  # admin; idempotent; returns name
+  endpoint_list_stopped()   -> [str]
+
+  # ── domain (validated over DomainRoute) ────────────────────────────────────
+  domain_list()                       -> [DomainRoute]                                           # priority desc
+  domain_get(sid: str)                -> DomainRoute error: NotFound
+  domain_add(params: DomainAdd)       -> DomainRoute error: Forbidden | InvalidParams            # admin; mints sid
+  domain_update(params: DomainUpdate) -> DomainRoute error: Forbidden | NotFound | InvalidParams # admin
+  domain_remove(sid: str)             -> bool error: Forbidden                                   # admin
+
+  # ── listener (over Listener) ───────────────────────────────────────────────
+  listener_add(params: ListenerAdd) -> Listener error: Forbidden | InvalidParams        # admin; binds on next start or listener_start
+  listener_remove(sid: str)         -> bool error: Forbidden                            # admin; unbinds+deletes
+  listener_status()                 -> [ListenerStatus]
+  listener_start(sid: str)          -> bool error: Forbidden | NotFound | InvalidParams # admin; bind now (idempotent)
+  certificate_list()                -> [Certificate]                                    # of the active tls listeners
+
+  # ── mycelium & diag ────────────────────────────────────────────────────────
+  mycelium_info()               -> MyceliumInfo # errors in-band (available=false)
+  diag_run()                    -> [DiagTest]
+  diag_port_check(ports: [u64]) -> [u64]        # admin; at most 64; TCP 127.0.0.1 (300ms each; ignores outside 1..=65535)
+
+  # ── settings & access ──────────────────────────────────────────────────────
+  settings_get(key: str)                                     -> Setting error: Forbidden                                         # admin; unknown key=""
+  settings_set(params: SettingsSet)                          -> Setting error: Forbidden | InvalidParams                         # admin
+  settings_list()                                            -> [Setting] error: Forbidden                                       # admin
+}

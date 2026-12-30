@@ -1,0 +1,52 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "hero_proxy"
+domain  = "ui"
+summary = "hero_proxy ui domain — serves hero_proxy's reverse-proxy canvas as data"
+source_hash = "sha256:1a279a3d850d862928483fe572c104665b78c5d9b950426dc20fce470ce95ae1"
+
+purposes = [
+  "give me the ui arrangement for the proxy dashboard",
+  "I need the proxy ui arrangement for the admin screen",
+  "list all the canvases the reverse proxy ui offers",
+  "what is the default ui arrangement for the proxy",
+  "where can I find the ui arrangement named app",
+  "can I browse the canvases this proxy ui ships",
+  "which canvas names does the proxy ui expose",
+  "my proxy ui arrangement is missing from the dashboard",
+  "why does the ui arrangement request fail for a bad name",
+  "the proxy ui canvas never loads in the browser",
+  "fetch the proxy ui arrangement as raw data",
+  "pull the complete ui arrangement tree for the proxy",
+  "render the proxy ui arrangement for the setup screen",
+  "list every ui arrangement the proxy offers",
+  "grab the ui arrangement called app",
+  "dump the ui arrangement names from the proxy",
+  "get the proxy ui arrangement named app",
+  "need the ui arrangement for app from the proxy",
+  "script wants the proxy ui arrangement in json form",
+  "ci job pulls every canvas name from the proxy ui",
+]
+
+[[method]]
+name    = "arrangement"
+summary = '?|""="app"'
+purposes = [
+  "show me the default proxy canvas layout",
+  "how do I get one canvas layout by its name",
+  "the canvas layout for app comes back empty",
+  "I want the node tree of a single named canvas",
+  "fetch the proxy canvas layout named app",
+]
+
+[[method]]
+name    = "arrangements"
+summary = ""
+purposes = [
+  "give me every canvas name the proxy ui has",
+  "which canvases are on offer from the proxy ui",
+  "the canvas picker shows no options at all",
+  "I want all available canvas names in one go",
+  "script needs the full list of canvas names from the proxy ui",
+]

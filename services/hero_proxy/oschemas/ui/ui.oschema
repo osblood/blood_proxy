@@ -1,0 +1,23 @@
+# hero_proxy.ui — UI canvas RPCs (shared arrangements contract)
+
+UiArrangementResult = {
+  name:             str # resolved name (e.g. "app")
+  arrangement_json: str # JSON node {kind, props, children}
+}
+
+UiArrangementListResult = {
+  names: [str] # non-empty; always includes "app"
+}
+
+# JSON-RPC -32602
+UnknownArrangement = {
+  message: str
+}
+
+service UiService {
+  version:     "0.1.0"
+  description: "hero_proxy ui domain — serves hero_proxy's reverse-proxy canvas as data"
+
+  arrangement(name?: str) -> UiArrangementResult error: UnknownArrangement # ?|""="app"
+  arrangements()          -> UiArrangementListResult
+}
