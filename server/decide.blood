@@ -16,6 +16,7 @@ pub struct World {
 }
 
 /// Who asks, from the connection.
+@derive(Copy)
 pub struct Visitor {
     pub peer: std.sys.IpAddr,
     /// The listener is behind a front that holds the certificate.
@@ -108,6 +109,7 @@ priv fn is_trusted(w: World, ip: std.sys.IpAddr) -> bool {
 }
 
 /// Who came, and how. Only a front that we know may say it is another than its own address.
+@derive(Copy)
 priv struct Came { priv ip: std.sys.IpAddr, priv secure: bool, priv clear: bool }
 
 priv fn came(w: World, v: Visitor, headers: Vec<Header>) -> Came {

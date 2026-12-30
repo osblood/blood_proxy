@@ -2,7 +2,7 @@ namespace proxy
 
 /// What a body gives when it comes in pieces of `step` bytes: its content, and what is left after it.
 priv fn read(b: Body, text: str, step: u64) -> str {
-    let body = b.clone()
+    let body = b
     let (rx, out) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
     let raw = std.bytes.of_str(text)
     let i: u64 = 0

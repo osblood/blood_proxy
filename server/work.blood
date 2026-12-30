@@ -10,6 +10,7 @@ priv const MOST_BODY: u64 = 67_108_864
 priv const PART: u64 = 1_048_576
 
 /// The answer that a worker writes.
+@derive(Copy)
 pub struct Out { priv raw: i32, priv chunked: bool = false, priv silent: bool = false }
 
 pub fn Out.reply(o: Out, r: Reply) -> bool needs { std.sys.Net } {
@@ -193,7 +194,7 @@ priv fn next_part(raw: i32, mut rx: std.bytes.Bytes) -> Option<Vec<u8>> needs { 
 priv fn as_theirs(all: Vec<Header>) -> Vec<webrpc.http.Header> { [webrpc.http.Header { name: h.name.clone(), value: h.value.clone() } for h in all] }
 
 priv fn http_call(hero: str, name: str, path: str, go: Go, given: Out) needs { Behind, Line, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
-    let o = given.clone()
+    let o = given
     let rx = std.bytes.Bytes.new()
     let .Some(first) = next_part(o.raw, mut rx) else { return }
     try {

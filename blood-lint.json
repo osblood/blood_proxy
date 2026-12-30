@@ -1,0 +1,1 @@
+{"allow": ["unused_needs", "swappable_str_params", "silent_catch", "empty_catch_swallow", "bool_param_flag"]}

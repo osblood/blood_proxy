@@ -2,14 +2,17 @@
 namespace proxy
 
 /// A body as it comes in, by what its head said.
+@derive(Copy)
 pub enum Framing { None, Length, Chunked, ToTheEnd }
 
 @derive(std.Copy, std.Eq)
 priv enum Part { Size, Data, AfterData, Trailer, Done }
 
+@derive(Copy)
 pub struct Body { pub framing: Framing, pub left: u64 = 0, priv phase: Part = .Size, priv trailer: u64 = 0 }
 
 /// Not HTTP, or not something that everybody reads in the same way.
+@derive(Copy)
 pub struct Garbled {}
 
 pub fn body_none() -> Body { Body { framing: .None, phase: .Done } }
@@ -217,6 +220,7 @@ pub fn push_reply(mut out: std.bytes.Bytes, r: Reply, head_only: bool, close: bo
 pub struct Request { pub ask: Ask, pub body: Body, pub keep: bool, pub waits: bool, pub old: bool }
 
 /// Not taken, with the status that says why.
+@derive(Copy)
 pub struct Declined { pub status: u16 }
 
 priv const MAX_HEADERS: u64 = 128

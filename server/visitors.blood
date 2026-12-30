@@ -16,6 +16,7 @@ pub fn visitor_ip(raw: i32) -> std.sys.IpAddr needs { Line } {
 
 priv fn bits(x: i64) -> u64 { if x >= 0 { x.to_u64() } else { (x + std.i64.MAX + 1).to_u64() + 0x8000_0000_0000_0000 } }
 
+@derive(Copy)
 pub enum Got { Some, Nothing, End }
 
 /// Reads what is there, at most `most`. An error is an end.
@@ -59,6 +60,7 @@ pub fn address(ip: std.sys.IpAddr, port: u16) -> std.sys.SocketAddr {
 }
 
 /// Wakes a loop out of its wait, from any task: a byte into one end, and the loop watches the other.
+@derive(Copy)
 pub struct Bell { pub ring: i32, pub ear: i32 }
 
 pub fn Bell.new() -> Bell needs { std.sys.Net } fails { std.sys.IoError } {

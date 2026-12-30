@@ -108,6 +108,7 @@ pub fn services_with(surface: str) -> Vec<str> needs { Behind, Line, std.sys.Net
     names
 }
 
+@derive(Copy)
 pub enum Has { Yes, No, Unknown }
 
 /// Whether a service answers this domain, for a visitor.

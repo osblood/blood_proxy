@@ -257,7 +257,7 @@ priv fn begin(w: World, mut c: Conn, id: u64, r: Request) needs { Floor, std.sys
     c.keep = r.keep
     c.old = r.old
     c.waits = r.waits
-    c.body = r.body.clone()
+    c.body = r.body
     c.html = wants_page(r.ask.headers)
     c.method = r.ask.method.clone()
     c.host = header_of(r.ask.headers, "host") ?? ""
@@ -605,8 +605,8 @@ pub fn relay(first: World, ear: i32)
             let side = e.token.raw % 4
             if side == 3 { continue }
             if side == 2 {
-                let .Some(ear) = ears.get_view(id) else { continue }
-                let (raw, fronted) = (ear.raw, ear.fronted)
+                let .Some(open) = ears.get_view(id) else { continue }
+                let (raw, fronted) = (open.raw, open.fronted)
                 // A few at a time, then those who are here already.
                 for _ in 0..16 {
                     let listener = std.os.from_raw(raw)

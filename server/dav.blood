@@ -120,7 +120,7 @@ pub fn vfs_call(hero: str, name: str, path: str, prefix: str, go: Go, o: Out) ne
 
 /// It fails only before it has answered anything.
 priv fn vfs_once(hero: str, name: str, path: str, prefix: str, go: Go, given: Out) needs { Behind, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
-    let o = given.clone()
+    let o = given
     let reads = go.method == "GET" || go.method == "HEAD"
     if go.method == "OPTIONS" { let _ = o.reply(may_only_read(200)); return }
     if !reads && go.method != "PROPFIND" { let _ = o.reply(may_only_read(405)); return }

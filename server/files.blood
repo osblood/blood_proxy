@@ -5,7 +5,7 @@ priv const PIECE_OF_FILE: u64 = 131_072
 priv const MOST_SQUEEZED: u64 = 8_388_608
 
 /// What of a file is asked for.
-@derive(std.Eq, std.Show)
+@derive(Copy, std.Eq, std.Show)
 pub enum Cut { Whole, Piece { from: u64, to: u64 }, Never }
 
 /// Reads `Range`. More than one range, or what we cannot read: the whole file, as the standard allows.
@@ -73,7 +73,7 @@ priv fn time_of(all: Vec<Header>, name: str, now: std.time.Timestamp) -> Option<
 }
 
 priv fn one_file(path: str, home: str, go: Go, given: Out) needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
-    let o = given.clone()
+    let o = given
     let st = std.sys.Fs.stat(path) catch { _ => return not_there(o) }
     let changed = st.modified.ns / 1_000_000_000
     let now = std.sys.Clock.wall()

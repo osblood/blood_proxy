@@ -32,6 +32,7 @@ state a_error: string = ""
 state ports: string = "80, 443, 8080"
 state answered: [int] = []
 state asked: string = ""
+state found: [blood_proxy/proxy/DiagTest] = []
 state fronts: string = ""
 state changing: bool = false
 
@@ -44,8 +45,6 @@ query fit = blood_proxy.proxy.publishable_list()
 query services = blood_proxy.proxy.service_list()
     when tab == "services"
 query stopped = blood_proxy.proxy.endpoint_list_stopped()
-query checks = blood_proxy.proxy.diag_run()
-    when tab == "checks"
 query mycelium = blood_proxy.proxy.mycelium_info()
     when tab == "checks"
 query settings = blood_proxy.proxy.settings_list()
@@ -54,7 +53,7 @@ query settings = blood_proxy.proxy.settings_list()
 let all = doors.?value.orValue([])
 let bound = heard.?value.orValue([]).filter(l, l.active)
 let port = bound.map(l, l.address.split(":").last().orValue("80")).first().orValue("")
-let picked = all.filter(d, string(d.?sid.orValue("")) == open)
+let picked = all.filter(d, string(d.?sid.orValue("0000")) == open)
 let behind = fit.?value.orValue([])
 let off = stopped.?value.orValue([])
 let trusted = settings.?value.orValue([]).filter(s, s.key == "trusted_upstreams").map(s, s.value).first().orValue("")
@@ -63,26 +62,25 @@ fn kind_name(k: string) -> string = k == "http_rpc" ? "Pages of a service" : k =
 fn prefix(d: blood_proxy/proxy/DomainRoute) -> string = d.?path_prefix.orValue("") == "/" ? "" : d.?path_prefix.orValue("")
 fn state_of(d: blood_proxy/proxy/DomainRoute) -> string = !d.enabled ? "Off" : string(d.auth_mode) == "none" ? "Open" : string(d.auth_mode) == "deny" ? "Closed" : "Needs a new door"
 fn leads_to(d: blood_proxy/proxy/DomainRoute) -> string = string(d.target_type) == "router_ui" ? (d.?strip_prefix.orValue("") == "" ? "the router" : d.?strip_prefix.orValue("")) : d.target
-fn tone_of(s: string) -> string = s == "Open" ? "success" : s == "Closed" ? "neutral" : s == "Off" ? "neutral" : "warning"
 fn is_here(domain: string) -> bool = domain == "localhost" || domain.endsWith(".localhost") || domain.startsWith("127.") || domain == "::1"
 fn address(d: blood_proxy/proxy/DomainRoute, port: string) -> string = is_here(d.domain) ? "http://" + d.domain + (port == "80" || port == "" ? "" : ":" + port) + prefix(d) + "/" : "https://" + d.domain + prefix(d) + "/"
 fn hint(k: string) -> string = k == "web" ? "A whole URL: http://127.0.0.1:3000 or https://example.com/app" : k == "dir" ? "A folder of this machine with its whole path: /home/me/site" : k == "redirect" ? "Where visitors are sent: a whole URL" : k == "mycelium" ? "The Mycelium address or the public key of the other Hero" : k == "socket" ? "A path below the sockets folder: local/my_service/web.sock" : k == "router_ui" ? "The page of the router that this name opens: /local/hero_code/ui" : ""
 
-let real_kind = f_kind != "web" ? f_kind : f_target.trim().startsWith("https://") ? "https" : "http"
+let real_kind: blood_proxy/proxy/TargetType = f_kind == "http_rpc" ? "http_rpc" : f_kind == "vfs" ? "vfs" : f_kind == "dir" ? "dir" : f_kind == "redirect" ? "redirect" : f_kind == "router_ui" ? "router_ui" : f_kind == "mycelium" ? "mycelium" : f_kind == "socket" ? "socket" : f_target.trim().startsWith("https://") ? "https" : "http"
 let real_target = f_kind == "router_ui" ? "unix:hero_router/rpc.sock" : f_target.trim()
-let clash = all.exists(d, d.domain == f_domain.trim().lowerAscii() && prefix(d) == (f_prefix.trim() == "/" ? "" : f_prefix.trim()) && string(d.?sid.orValue("")) != f_sid)
+let clash = all.exists(d, d.domain == f_domain.trim().lowerAscii() && prefix(d) == (f_prefix.trim() == "/" ? "" : f_prefix.trim()) && string(d.?sid.orValue("0000")) != f_sid)
 let complete = f_domain.trim() != "" && !clash && (f_kind == "router_ui" ? (f_strip.trim() != "" || f_rewrite == "api") : f_target.trim() != "")
 
-# `rewrite` is only for a door through the router, and left out of all others.
-action add = call blood_proxy.proxy.domain_add(params={domain=f_domain.trim(), path_prefix=f_prefix.trim(), target_type=real_kind, target=real_target, strip_prefix=f_strip.trim(), ?rewrite=[f_rewrite][?(f_kind == "router_ui" ? 0 : 1)], browse=(f_kind == "dir" && f_browse), auth_mode=(f_closed ? "deny" : "none"), enabled=f_on, https_redirect=f_https, allowed_services=(f_kind == "router_ui" ? f_services.trim() : ""), allowed_methods=(f_kind in ["router_ui", "http_rpc"] ? f_methods.trim() : ""), notes=f_notes.trim(), priority=f_priority})
+# `rewrite` is not said: a new door through the router gets `mount`, and an old one keeps what it has.
+action add = call blood_proxy.proxy.domain_add(params={"domain": f_domain.trim(), "path_prefix": f_prefix.trim(), "target_type": real_kind, "target": real_target, "strip_prefix": f_strip.trim(), "browse": (f_kind == "dir" && f_browse), "auth_mode": (f_closed ? "deny" : "none"), "enabled": f_on, "https_redirect": f_https, "allowed_services": (f_kind == "router_ui" ? f_services.trim() : ""), "allowed_methods": (f_kind in ["router_ui", "http_rpc"] ? f_methods.trim() : ""), "notes": f_notes.trim(), "priority": f_priority})
     on ok
         set editing = false
-        set open = string(result.?sid.orValue(""))
+        set open = string(result.?sid.orValue("0000"))
         toast success (result.domain + " has a door")
         reload doors
     on err: set f_error = err.message
 
-action change = call blood_proxy.proxy.domain_update(params={sid=f_sid, domain=f_domain.trim(), path_prefix=f_prefix.trim(), target_type=real_kind, target=real_target, strip_prefix=f_strip.trim(), ?rewrite=[f_rewrite][?(f_kind == "router_ui" ? 0 : 1)], browse=(f_kind == "dir" && f_browse), auth_mode=(f_closed ? "deny" : "none"), enabled=f_on, https_redirect=f_https, allowed_services=(f_kind == "router_ui" ? f_services.trim() : ""), allowed_methods=(f_kind in ["router_ui", "http_rpc"] ? f_methods.trim() : ""), notes=f_notes.trim(), priority=f_priority})
+action change = call blood_proxy.proxy.domain_update(params={"sid": f_sid, "domain": f_domain.trim(), "path_prefix": f_prefix.trim(), "target_type": real_kind, "target": real_target, "strip_prefix": f_strip.trim(), "browse": (f_kind == "dir" && f_browse), "auth_mode": (f_closed ? "deny" : "none"), "enabled": f_on, "https_redirect": f_https, "allowed_services": (f_kind == "router_ui" ? f_services.trim() : ""), "allowed_methods": (f_kind in ["router_ui", "http_rpc"] ? f_methods.trim() : ""), "notes": f_notes.trim(), "priority": f_priority})
     on ok
         set editing = false
         toast success ("Saved " + result.domain)
@@ -103,12 +101,9 @@ action remove(sid: string, name: string) = call blood_proxy.proxy.domain_remove(
         reload doors
     on err: toast danger err.message
 
-action listen = call blood_proxy.proxy.listener_add(params={address=a_address.trim(), notes=a_notes.trim(), tls_terminated_upstream=a_front})
-    on ok
-        set adding = false
-        start(sid=string(result.?sid.orValue("")))
-        reload listeners
-    on err: set a_error = err.message
+action look = call blood_proxy.proxy.diag_run()
+    on ok: set found = result
+    on err: toast danger err.message
 
 action start(sid: string) = call blood_proxy.proxy.listener_start(sid=sid)
     on ok
@@ -117,6 +112,13 @@ action start(sid: string) = call blood_proxy.proxy.listener_start(sid=sid)
     on err
         toast danger ("It does not listen: " + err.message)
         reload heard
+
+action listen = call blood_proxy.proxy.listener_add(params={address=a_address.trim(), notes=a_notes.trim(), tls_terminated_upstream=a_front})
+    on ok
+        set adding = false
+        start(sid=string(result.?sid.orValue("0000")))
+        reload listeners
+    on err: set a_error = err.message
 
 action unlisten(sid: string, address: string) = call blood_proxy.proxy.listener_remove(sid=sid)
     confirm {title="Stop listening on " + address + "?", effect="Nobody can reach this Hero there any more, and visitors who are busy are cut off when their answer is over.", verb="Stop"}
@@ -183,15 +185,15 @@ Column gap=4 padding=5
                     set a_error = ""
                     set adding = true
         elif tab == "checks"
-            Button (checks.loading ? "Checking…" : "Check again") disabled=checks.loading
-                on click: reload checks
+            Button (look.running ? "Checking…" : "Check now") disabled=look.running
+                on click: look()
     if heard.?value.hasValue() and bound.size() == 0
         Alert "Nothing listens, so nobody can come in. Start a listener." title="Closed to everybody" tone=warning
     Segmented options=["doors", "listeners", "services", "checks", "settings"] labels=["Doors", "Listeners", "Services", "Checks", "Settings"] value<=>tab
     if tab == "doors"
         LoadError of=doors title="Could not read the doors" method="blood_proxy.proxy.domain_list" retry=true
             on retry: reload doors
-        Table all as d key=string(d.?sid.orValue("")) selected=open placeholder="Find an address, a service or a note" loading=doors.loading page_size=50
+        Table all as d key=string(d.?sid.orValue("0000")) selected=open placeholder="Find an address, a service or a note" loading=doors.loading page_size=50
             on select: set open = key
             Col "Address" by=(d.domain + prefix(d))
                 Text (d.domain + prefix(d)) weight=medium
@@ -202,13 +204,13 @@ Column gap=4 padding=5
             Col "For" by=(is_here(d.domain) ? "This machine" : "Everybody") filter=true
                 Text (is_here(d.domain) ? "This machine" : "Everybody")
             Col "State" by=state_of(d) filter=true
-                Pill state_of(d) tone=tone_of(state_of(d))
+                Pill state_of(d) tone=(state_of(d) == "Open" ? "success" : state_of(d) == "Needs a new door" ? "warning" : "neutral")
             empty
                 EmptyState "No doors yet. A door gives something on this Hero a web address." icon="globe"
     elif tab == "listeners"
         LoadError of=listeners title="Could not read the listeners" method="blood_proxy.proxy.listener_list_full" retry=true
             on retry: reload listeners
-        Table listeners.?value.orValue([]) as l key=string(l.?sid.orValue("")) search=false loading=listeners.loading
+        Table listeners.?value.orValue([]) as l key=string(l.?sid.orValue("0000")) search=false loading=listeners.loading
             Col "Address" by=l.address
                 Text l.address mono=true
             Col "What for" by=l.?notes.orValue("")
@@ -217,15 +219,15 @@ Column gap=4 padding=5
                 Text (l.auto_start ? "Yes" : "No")
             Col "Encryption" by=(l.tls_terminated_upstream ? "By what stands before it" : "None")
                 Text (l.tls_terminated_upstream ? "By what stands before it" : "None")
-            Col "State" by=(bound.exists(b, b.sid == string(l.?sid.orValue(""))) ? "Listens" : "Does not listen")
-                Pill (bound.exists(b, b.sid == string(l.?sid.orValue(""))) ? "Listens" : "Does not listen") tone=(bound.exists(b, b.sid == string(l.?sid.orValue(""))) ? "success" : "neutral")
+            Col "State" by=(bound.exists(b, b.sid == string(l.?sid.orValue("0000"))) ? "Listens" : "Does not listen")
+                Pill (bound.exists(b, b.sid == string(l.?sid.orValue("0000"))) ? "Listens" : "Does not listen") tone=(bound.exists(b, b.sid == string(l.?sid.orValue("0000"))) ? "success" : "neutral")
             Col "" width="170px" sort=false
                 Row gap=1 justify=end
-                    if !bound.exists(b, b.sid == string(l.?sid.orValue("")))
+                    if !bound.exists(b, b.sid == string(l.?sid.orValue("0000")))
                         Button "Start" size=sm disabled=start.running
-                            on click: start(sid=string(l.?sid.orValue("")))
+                            on click: start(sid=string(l.?sid.orValue("0000")))
                     Button "Remove" size=sm
-                        on click: unlisten(sid=string(l.?sid.orValue("")), address=l.address)
+                        on click: unlisten(sid=string(l.?sid.orValue("0000")), address=l.address)
             empty
                 EmptyState "No listeners yet" icon="globe"
     elif tab == "services"
@@ -251,9 +253,7 @@ Column gap=4 padding=5
             empty
                 EmptyState "No service runs here" icon="globe"
     elif tab == "checks"
-        LoadError of=checks title="Could not check" method="blood_proxy.proxy.diag_run" retry=true
-            on retry: reload checks
-        Table checks.?value.orValue([]) as c key=(string(c.category) + c.name) search=false loading=checks.loading
+        Table found as c key=(string(c.category) + c.name) search=false loading=look.running
             Col "What" by=c.name
                 Text c.name weight=medium
             Col "Found" by=c.detail
@@ -289,19 +289,19 @@ Column gap=4 padding=5
                             set changing = true
     Drawer (picked.map(d, d.domain + prefix(d)).first().orValue("Door")) open=(open != "" and picked.size() > 0) width=560
         on close: set open = ""
-        for d in picked key string(d.?sid.orValue("")) max 1
+        for d in picked key string(d.?sid.orValue("0000")) max 1
             Column gap=4
                 Row gap=2 align=center
-                    Pill state_of(d) tone=tone_of(state_of(d))
+                    Pill state_of(d) tone=(state_of(d) == "Open" ? "success" : state_of(d) == "Needs a new door" ? "warning" : "neutral")
                     Text kind_name(string(d.target_type)) tone=mut
                 if state_of(d) == "Needs a new door"
                     Alert "This door asks for a sign-in that does not exist any more, so it lets nobody in. Edit it, and choose open or closed." tone=warning
-                KeyValue ([["Address", address(d, port)], ["Leads to", leads_to(d)], ["For", is_here(d.domain) ? "This machine only" : "Everybody on the web"], ["Only these services", d.?allowed_services.orValue("")], ["Only these calls", d.?allowed_methods.orValue("")], ["Start page", d.?home_path.orValue("")], ["Extra headers", d.?response_headers.orValue("")], ["Always over https", d.https_redirect ? "Yes" : ""], ["Belongs to", d.?service.orValue("")], ["Note", d.?notes.orValue("")]].filter(r, r[1] != ""))
+                KeyValue ([["Address", address(d, port)], ["Leads to", leads_to(d)], ["For", is_here(d.domain) ? "This machine only" : "Everybody on the web"], ["Only these services", d.?allowed_services.orValue("")], ["Only these calls", d.?allowed_methods.orValue("")], ["Start page", d.?home_path.orValue("")], ["Extra headers", d.?response_headers.orValue("")], ["Always over https", d.https_redirect ? "Yes" : ""], ["Belongs to", d.?service.orValue("")], ["Note", d.?notes.orValue("")]].filter(r, size(r) > 1 && r[1] != ""))
                 Row gap=2 wrap=true
                     CopyButton address(d, port) label="Copy the address" what="the address"
                     Button "Edit" icon="edit"
                         on click
-                            set f_sid = string(d.?sid.orValue(""))
+                            set f_sid = string(d.?sid.orValue("0000"))
                             set f_domain = d.domain
                             set f_prefix = prefix(d)
                             set f_kind = (string(d.target_type) in ["http", "https"] ? "web" : string(d.target_type))
@@ -319,9 +319,9 @@ Column gap=4 padding=5
                             set f_error = ""
                             set editing = true
                     Button (d.enabled ? "Switch off" : "Switch on") disabled=turn.running
-                        on click: turn(sid=string(d.?sid.orValue("")), on=!d.enabled)
+                        on click: turn(sid=string(d.?sid.orValue("0000")), on=!d.enabled)
                     Button "Remove" tone=danger
-                        on click: remove(sid=string(d.?sid.orValue("")), name=d.domain + prefix(d))
+                        on click: remove(sid=string(d.?sid.orValue("0000")), name=d.domain + prefix(d))
     Modal title=(f_sid == "" ? "New door" : "Edit the door") open=editing width=620
         on close: set editing = false
         Column gap=3

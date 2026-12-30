@@ -1,6 +1,7 @@
 /// The doors that every Hero has at first: short names under `.localhost`, for the programs on this machine.
 namespace proxy
 
+@derive(Copy)
 priv enum Way { Mount, All }
 
 priv struct Short { priv name: str, priv root: str, priv way: Way = .Mount }
