@@ -1,0 +1,98 @@
+namespace proxy
+
+priv const TEST_KEY: [u8; 32] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
+priv const NOW_SECS: i64 = 1_800_000_000
+
+test "only names of the internet get a certificate" {
+    for good in ["books.example.com", "a.b.c.org", "xn--bcher-kva.ch"] { assert is_public_name(good) }
+    for bad in ["localhost", "hero.localhost", "box.local", "10.1.2.3", "*.example.com", "a..b", "-a.com", "books", "", "[::1]", "a.com:443"] { assert !is_public_name(bad) }
+}
+
+priv fn door_named(name: str, enabled: bool, mode: proxy.proxy.AuthMode) -> proxy.proxy.DomainRoute {
+    proxy.proxy.DomainRoute { domain: name.clone(), target_type: .Http, target: "http://127.0.0.1:1", enabled, auth_mode: mode }
+}
+
+test "names come from open doors, once each" {
+    let v: Vec<proxy.proxy.DomainRoute> = [door_named(" B.Example.com. ", true, .None), door_named("b.example.com", true, .None), door_named("a.example.com", true, .None), door_named("off.example.com", false, .None), door_named("shut.example.com", true, .Deny), door_named("x.localhost", true, .None), door_named("*", true, .None)]
+    assert names_of(v) == ["a.example.com", "b.example.com"]
+}
+
+test "a signature has 32 bytes for each number, whatever DER makes of it" {
+    // The first has a zero before it, the second is one byte short.
+    let d: Vec<u8> = [0x30, 0x44, 0x02, 0x21, 0x00]
+    for _ in 0..32 { d.push(0xaa) }
+    d.push(0x02)
+    d.push(0x1f)
+    for _ in 0..31 { d.push(0x0b) }
+    let s = plain_signature(d)
+    assert s.len() == 64 && s[0] == 0xaa && s[31] == 0xaa && s[32] == 0 && s[33] == 0x0b && s[63] == 0x0b
+}
+
+test "lengths in DER" {
+    let some: Vec<u8> = Vec.filled(127, 1)
+    assert der(4, some).len() == 129
+    some.push(1)
+    assert der(4, some)[1] == 0x81
+    let many: Vec<u8> = Vec.filled(300, 1)
+    let d = der(4, many)
+    assert d[1] == 0x82 && d[2] == 1 && d[3] == 44 && d.len() == 304
+}
+
+priv fn a_pair(name: str, first: i64, last: i64) -> (str, str) fails { tls.CertWriteError, std.Malformed, Wrong } {
+    let at = tls.CertValidity { not_before: std.time.Timestamp { ns: first * 1_000_000_000 }, not_after: std.time.Timestamp { ns: last * 1_000_000_000 } }
+    let ca = tls.cert_ca_p256(tls.CertAuthority { common_name: "test_root", key: TEST_KEY, serial: [1; 16], validity: at })?
+    let own: [u8; 32] = [7; 32]
+    let leaf = tls.cert_leaf_p256(name, at, ca, TEST_KEY, own, [2; 16])?
+    (std.text.from_utf8(tls.cert_pem(leaf))?, as_pem(own)?)
+}
+
+test "a certificate is renewed when a third of its time is left" {
+    let (chain, key) = a_pair("a.example.com", NOW_SECS, NOW_SECS + 9000)?
+    let h = Held { name: "a.example.com", staging: false, changed_at: 0 }
+    h.use_it(chain, key, NOW_SECS)?
+    assert h.state == .Active && h.renew_at == NOW_SECS + 6000 && h.error is .None
+    let late = try h.use_it(chain, key, NOW_SECS + 9000)
+    assert late is .Err(_)
+    let (_, other) = a_pair("a.example.com", NOW_SECS, NOW_SECS + 9000)?
+    let _ = other
+    let wrong = try h.use_it(chain, as_pem(TEST_KEY)?, NOW_SECS)
+    assert wrong is .Err(_)
+}
+
+test "a renewal that fails keeps the certificate, and does not ask too often" {
+    let (chain, key) = a_pair("a.example.com", NOW_SECS, NOW_SECS + 9000)?
+    let h = Held { name: "a.example.com", staging: false, changed_at: 0 }
+    h.failed("no", 1, 1000)
+    assert h.state == .Failed && h.not_before == 1000 + FIRST_RETRY
+    h.failed("no", 1, 1000)
+    assert h.not_before == 1000 + NEXT_RETRY
+    h.use_it(chain, key, NOW_SECS)?
+    h.failed("no", 1, 1000)
+    assert h.state == .Active && h.chain == chain && h.error is .Some(_) && h.not_before == 1000 + FIRST_RETRY
+}
+
+test "the cabinet says when certificates changed" {
+    let m = std.sync.Mutex.new(Cabinet.new())
+    cabinet_changes(m)
+    let _ = std.sync.Mutex.into_inner(move m)
+}
+
+priv fn cabinet_changes(m: view std.sync.Mutex<Cabinet>) {
+    provide { Certs.On("", "", m) } {
+        let v = Certs.version()
+        let h = Held { name: "a.example.com", staging: false, changed_at: 0 }
+        Certs.put(h)
+        assert Certs.version() == v && Certs.in_use(false).is_empty() && Certs.all().len() == 1
+        h.chain = "x"
+        Certs.put(h)
+        assert Certs.version() == v + 1 && Certs.in_use(false).len() == 1 && Certs.in_use(true).is_empty()
+        Certs.only_these(true, [])
+        assert Certs.all().len() == 1
+        Certs.only_these(false, [])
+        assert Certs.all().is_empty() && Certs.version() == v + 2
+        Certs.show("w", "a")
+        assert Certs.answer("w") == .Some("a")
+        Certs.hide("w")
+        assert Certs.answer("w") is .None
+    }
+}

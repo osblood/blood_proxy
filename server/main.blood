@@ -13,6 +13,8 @@ priv const OWN: str = "
   close SID                   take a door away
   listeners                   where visitors come in; * is open
   listen ADDRESS              open one, such as [::]:8080, now and at each start
+  listen ADDRESS --certificates    the same with TLS: each public name gets one of Let's Encrypt
+  certificates                the names that have one, and what is wrong with the others
   unlisten SID                take one away
   services                    what can be behind a door
   check                       what does not work
@@ -34,7 +36,7 @@ pub fn is_for_admins(m: rpcbin.Method) -> bool {
 
 /// What runs for each call. A call that writes is one transaction: all of it, or nothing. Then the loop hears of it.
 priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler
-    needs { Keeper, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+    needs { Keeper, Certs, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
 {
     fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
         if is_for_admins(methods[index]) { who.require_admin()? }
@@ -52,7 +54,7 @@ priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler
 
 /// The one domain, with the layers that do its work: `Rows.Stored` is made by `oschema`, `Api.Live` is ours.
 priv fn dispatch(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8>
-    needs { Keeper, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed }
+    needs { Keeper, Certs, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed }
 {
     provide { rpcbin.Caller.Is(who) } {
         provide { proxy.proxy.ProxyRows.Stored, proxy.proxy.ProxyApi.Live } { rpc_dispatch(index, who, params)? }
@@ -68,24 +70,43 @@ priv fn open_all() needs { Keeper, Floor, sql.Db, store.Place, std.sys.Net, std.
 }
 
 priv fn answer_calls(server: rpcbin.Server, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
-    needs { Keeper, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { Keeper, Certs, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     provide { App(server.methods) } { rpcbin.serve_until_told(server, bus, watch) }
 }
 
-/// The tasks: the workers, the two loops, and the one that brings rows to the disk. They end with the server.
-priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, waiting: std.sync.Channel<Talk>, busy: view std.sync.Atomic<u64>, talking: view std.sync.Atomic<u64>, over: view std.sync.Atomic<bool>, said: view std.sync.Atomic<u64>, kept: view std.sync.Mutex<Holding>, sessions: view std.sync.Mutex<Map<str, Kept>>, for_relay: Bell, for_talk: Bell, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
+/// Where certificates are kept, and who gives them: empty is Let's Encrypt.
+priv struct CertificatePlace { priv folder: str, priv authority: str }
+
+@derive(Copy)
+priv enum Beside { Tls, Talk, Certificates }
+
+/// What runs beside the relay.
+priv fn beside(what: Beside, ear: i32)
+    needs { Front, Certs, Floor, Keeper, Talks, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
+{
+    try {
+        match what { .Tls => front(ear)?, .Talk => talk(ear)?, .Certificates => keep_certificates() }
+    } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("a task ended: $kind") }
+}
+
+/// The tasks: the workers, the loops, and the one that brings rows to the disk. They end with the server.
+priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, waiting: std.sync.Channel<Talk>, busy: view std.sync.Atomic<u64>, talking: view std.sync.Atomic<u64>, over: view std.sync.Atomic<bool>, said: view std.sync.Atomic<u64>, kept: view std.sync.Mutex<Holding>, cabinet: view std.sync.Mutex<Cabinet>, guests: std.sync.Channel<Guest>, turn: view std.sync.Atomic<u64>, bells: Vec<Bell>, place: CertificatePlace, sessions: view std.sync.Mutex<Map<str, Kept>>, for_relay: Bell, for_talk: Bell, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
     needs { Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { rpcbin.Fault }
 {
-    provide { Floor.On(orders, jobs, busy, WORKERS, for_relay.ring, over, said), Talks.On(waiting, talking, for_talk.ring), Behind.On(sockets, sessions), Keeper.On(sockets, openrpc, kept) } {
+    provide { Floor.On(orders, jobs, busy, WORKERS, for_relay.ring, over, said), Talks.On(waiting, talking, for_talk.ring), Behind.On(sockets, sessions), Keeper.On(sockets, openrpc, kept), Certs.On(place.folder, place.authority, cabinet), Front.On(guests, turn, bells) } {
         let first = world_now()?
         scope {
             let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             for _ in 0..WORKERS { tasks.push_linear(fork { work() }) }
             tasks.push_linear(fork { store.keep_on_disk() })
-            tasks.push_linear(fork { talk(for_talk.ear) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("the task of the WebSockets ended: $kind") } })
             tasks.push_linear(fork { relay(first, for_relay.ear) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("the loop ended: $kind") } })
+            // In one loop: Blood 0.0.26 does not take one more `fork` of its own here.
+            for i in 0..bells.len() + 2 {
+                let ear = if i < bells.len() { bells[i].ear } else { for_talk.ear }
+                tasks.push_linear(fork { beside(if i < bells.len() { .Tls } else if i == bells.len() { .Talk } else { .Certificates }, ear) })
+            }
             open_all() catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln(text) }
             let code: u8 = answer_calls(server, bus, watch)
             Floor.finish()
@@ -96,7 +117,7 @@ priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.
 }
 
 /// Makes what the tasks share, and takes it down again.
-priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str) -> u8
+priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str, place: CertificatePlace) -> u8
     needs { Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, rpcbin.Fault }
 {
@@ -118,11 +139,20 @@ priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str) -> u8
     let said: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let kept = std.sync.Mutex.new(Holding.new())
     defer { let _ = std.sync.Mutex.into_inner(move kept) }
+    let cabinet = std.sync.Mutex.new(Cabinet.new())
+    defer { let _ = std.sync.Mutex.into_inner(move cabinet) }
+    let guests = std.sync.Channel.unbounded<Guest>()
+    defer std.sync.Channel.release(move guests)
+    let turn: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let bells: Vec<Bell> = []
+    for _ in 0..FRONTS { bells.push(Bell.new()?) }
+    let theirs = bells.clone()
+    defer { for i in 0..theirs.len() { theirs[i].close() } }
     let sessions = no_sessions()
     defer { let _ = std.sync.Mutex.into_inner(move sessions) }
     let bus = rpcbin.Bus.new()
     defer rpcbin.Bus.close(move bus)
-    run(server, sockets, openrpc, orders, jobs, waiting, busy, talking, over, said, kept, sessions, for_relay, for_talk, bus, watch)?
+    run(server, sockets, openrpc, orders, jobs, waiting, busy, talking, over, said, kept, cabinet, guests, turn, bells, place, sessions, for_relay, for_talk, bus, watch)?
 }
 
 /// `--server`: opens the rows and serves until it is told to stop.
@@ -140,7 +170,7 @@ priv fn serve(about: command_line.About) -> u8
             store.make_tables()?
             proxy.proxy.open_rows()?
             seed(!(std.sys.Fs.exists("$sockets/$LOCAL/hero_proxy") ?? false))?
-            attend(server, sockets, own_document(about.carried.api))?
+            attend(server, sockets, own_document(about.carried.api), CertificatePlace { folder: "$folder/certificates", authority: std.sys.Env.var("BLOOD_PROXY_TEST_AUTHORITY") ?? "" })?
         }
     } catch {
         rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln("$file: $text"); 1 },
@@ -173,12 +203,12 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { proxy.proxy.ProxyApi, proxy.pr
     if args == ["listeners"] {
         let on = [s.sid.clone() for s in proxy.proxy.ProxyApi.listener_status()? if s.active]
         for l in proxy.proxy.ProxyRows.listener_list_full()? {
-            command_line.say("${if is_one_of(on, l.sid ?? "") { "*" } else { " " }} ${l.sid ?? ""}  ${l.address}${if l.tls_terminated_upstream { "  behind a web server with a certificate" } else { "" }}${if l.enabled { "" } else { "  off" }}")
+            command_line.say("${if is_one_of(on, l.sid ?? "") { "*" } else { " " }} ${l.sid ?? ""}  ${l.address}${if l.tls is .Some(_) { "  with certificates" } else { "" }}${if l.tls_terminated_upstream { "  behind a web server with a certificate" } else { "" }}${if l.enabled { "" } else { "  off" }}")
         }
         return .Some(0)
     }
-    if args[0] == "listen" && args.len() == 2 {
-        let l = proxy.proxy.ProxyApi.listener_add(proxy.proxy.ListenerAdd { address: args[1].clone() })?
+    if args[0] == "listen" && (args.len() == 2 || args.len() == 3 && args[2] == "--certificates") {
+        let l = proxy.proxy.ProxyApi.listener_add(proxy.proxy.ListenerAdd { address: args[1].clone(), tls: if args.len() == 3 { .Some(.Acme) } else { .None } })?
         let sid = l.sid ?? ""
         try { let _ = proxy.proxy.ProxyApi.listener_start(sid)? } catch {
             rpcbin.Fault { text, .. } => {
@@ -189,6 +219,10 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { proxy.proxy.ProxyApi, proxy.pr
             },
         }
         command_line.say("$sid  ${l.address}")
+        return .Some(0)
+    }
+    if args == ["certificates"] {
+        for c in proxy.proxy.ProxyApi.certificate_list()? { command_line.say("${word(c.state)}  ${c.domain}${if c.staging { "  (test)" } else { "" }}  ${c.error.clone() ?? ""}") }
         return .Some(0)
     }
     if args[0] == "unlisten" && args.len() == 2 { return .Some(gone(proxy.proxy.ProxyApi.listener_remove(args[1])?)) }

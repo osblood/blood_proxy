@@ -1,0 +1,239 @@
+/// Certificates of Let's Encrypt: the protocol ACME (RFC 8555), as far as we need it. One name for each certificate, and
+/// the name is proved with a word that we show on port 80 (HTTP-01). Who asks for what, and when, is in `certificates`.
+namespace proxy
+
+/// The web address of the list of addresses of Let's Encrypt.
+pub fn directory_of(staging: bool) -> str {
+    if staging { "https://acme-staging-v02.api.letsencrypt.org/directory" } else { "https://acme-v02.api.letsencrypt.org/directory" }
+}
+
+/// Where the word is shown.
+pub const PROOF_PATH: str = "/.well-known/acme-challenge/"
+
+/// Whether the internet can ask for this name. Others get no certificate.
+pub fn is_public_name(name: str) -> bool {
+    let labels = name.split(".")
+    if name.len() > 253 || labels.len() < 2 { return false }
+    for l in labels {
+        if l.is_empty() || l.len() > 63 || l.starts_with("-") || l.ends_with("-") || !only(l, "-") { return false }
+    }
+    let last = labels[labels.len() - 1].clone()
+    let digits = true
+    for i in 0..last.len() { if last.byte(i) < 48 || last.byte(i) > 57 { digits = false } }
+    !digits && !is_one_of(["localhost", "local", "internal", "lan", "test", "invalid", "example"], last)
+}
+
+// ── DER, only to write ──────────────────────────────────────────────────────
+
+/// One value: its kind, its length and what is in it.
+priv fn der(kind: u8, inside: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [kind]
+    let n = inside.len()
+    if n < 128 { out.push(n.to_u8()) } else if n < 256 { out.push(0x81); out.push(n.to_u8()) } else { out.push(0x82); out.push((n / 256).to_u8()); out.push((n % 256).to_u8()) }
+    for b in inside { out.push(b) }
+    out
+}
+
+priv fn der_all(kind: u8, parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let inside: Vec<u8> = []
+    for p in parts { for b in p { inside.push(b) } }
+    der(kind, inside)
+}
+
+priv const SEQUENCE: u8 = 0x30
+priv const OBJECT: u8 = 0x06
+priv const EC_KEY: [u8; 7] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]
+priv const P256: [u8; 8] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]
+priv const ECDSA_SHA256: [u8; 8] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]
+priv const EXTENSIONS: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x0e]
+priv const OTHER_NAMES: [u8; 3] = [0x55, 0x1d, 0x11]
+
+/// 65 bytes: 4, then both coordinates.
+priv fn public_of(key: [u8; 32]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    tls.p256_public(key, mut out)
+    out.into_vec()
+}
+
+priv fn bits_of(x: [u8]) -> Vec<u8> {
+    let all: Vec<u8> = [0]
+    for b in x { all.push(b) }
+    der(0x03, all)
+}
+
+/// What is asked to be signed (PKCS #10): the name, and the public half of the key.
+pub fn signing_request(name: str, key: [u8; 32]) -> Vec<u8> {
+    let kind = der_all(SEQUENCE, [der(OBJECT, EC_KEY), der(OBJECT, P256)])
+    let public = der_all(SEQUENCE, [kind, bits_of(public_of(key))])
+    let names = der(SEQUENCE, der(0x82, std.bytes.of_str(name)))
+    let extension = der_all(SEQUENCE, [der(OBJECT, OTHER_NAMES), der(0x04, names)])
+    let wish = der_all(SEQUENCE, [der(OBJECT, EXTENSIONS), der(0x31, der(SEQUENCE, extension))])
+    let empty_name: Vec<u8> = []
+    let body = der_all(SEQUENCE, [der(0x02, [0u8]), der(SEQUENCE, empty_name), public, der(0xa0, wish)])
+    let signature = tls.ecdsa_p256_sign(key, std.crypto.sha256(body))
+    der_all(SEQUENCE, [body, der(SEQUENCE, der(OBJECT, ECDSA_SHA256)), bits_of(signature)])
+}
+
+// ── signed requests (JWS) ───────────────────────────────────────────────────
+
+pub fn base64_url(x: [u8]) -> str { std.enc.base64_str(x, .UrlNoPad) }
+
+/// The two numbers of a signature, 32 bytes each. In DER each has as many bytes as it needs.
+priv fn plain_signature(d: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 2
+    for _ in 0..2 {
+        let n = d[at + 1].to_u64()
+        let from = at + 2
+        let skip: u64 = if n > 32 { n - 32 } else { 0 }
+        for _ in n..32 { out.push(0) }
+        for i in from + skip..from + n { out.push(d[i]) }
+        at = from + n
+    }
+    out
+}
+
+/// The public key as JSON, in the order that its fingerprint needs.
+priv fn key_as_json(key: [u8; 32]) -> str {
+    let p = public_of(key)
+    "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${base64_url(p[1..33])}\",\"y\":\"${base64_url(p[33..65])}\"}"
+}
+
+pub fn fingerprint(key: [u8; 32]) -> str { base64_url(std.crypto.sha256(std.bytes.of_str(key_as_json(key)))) }
+
+/// `account` empty: a request that sends the key itself, to make the account.
+pub fn signed(key: [u8; 32], account: str, nonce: str, url: str, payload: str) -> str {
+    let who = if account.is_empty() { "\"jwk\":${key_as_json(key)}" } else { "\"kid\":${std.json.encode(account)}" }
+    let first = base64_url(std.bytes.of_str("{\"alg\":\"ES256\",$who,\"nonce\":${std.json.encode(nonce)},\"url\":${std.json.encode(url)}}"))
+    let second = base64_url(std.bytes.of_str(payload))
+    let mark = plain_signature(tls.ecdsa_p256_sign(key, std.crypto.sha256(std.bytes.of_str("$first.$second"))))
+    "{\"protected\":\"$first\",\"payload\":\"$second\",\"signature\":\"${base64_url(mark)}\"}"
+}
+
+// ── the conversation ────────────────────────────────────────────────────────
+
+/// One account at one authority.
+pub struct Account {
+    pub directory: str,
+    pub key: [u8; 32],
+    /// Its web address. Empty: it is not made yet.
+    pub place: str,
+    priv orders: str = "",
+    priv nonces: str = "",
+    priv accounts: str = "",
+    /// Good for one request; each answer brings the next.
+    priv nonce: str = "",
+}
+
+pub fn Account.new(directory: str, key: [u8; 32], place: str) -> Account { Account { directory: directory.clone(), key, place: place.clone() } }
+
+priv struct Word { priv status: u16, priv place: str, priv body: std.json.Value, priv text: str }
+
+priv fn no_word<T>(url: str, e: http.ClientError) -> T fails { Wrong } { fail Wrong { why: "$url: ${e.describe()}" } }
+
+priv fn text_of(v: std.json.Value, name: str) -> str { at_key(v, name) ?? "" }
+
+priv fn list_of(v: std.json.Value, name: str) -> Vec<std.json.Value> {
+    if v.get_first_view(name) is .Some(x) && x is .List { items } { Vec { items: items.clone() } } else { [] }
+}
+
+/// What went wrong, in the words of the authority.
+priv fn trouble_of(v: std.json.Value, status: u16) -> str {
+    let more = text_of(v, "detail")
+    let kind = text_of(v, "type").replace("urn:ietf:params:acme:error:", "")
+    if more.is_empty() && kind.is_empty() { "the authority answered $status" } else { "$kind: $more" }
+}
+
+priv fn Account.fetch(mut a: Account, r: http.ClientRequest) -> Word needs { http.Client } fails { Wrong } {
+    let got = http.Client.execute(r) catch { e => return no_word(r.url, e)? }
+    a.nonce = got.header("replay-nonce") ?? ""
+    let text = got.text() catch { e => return no_word(r.url, e)? }
+    Word { status: got.status, place: got.header("location") ?? "", body: std.json.Value.parse(text) ?? .Null, text }
+}
+
+priv fn to_ask(m: http.Method, url: str) -> http.ClientRequest fails { Wrong } {
+    http.ClientRequest.new(m, url).with_header("user-agent", "$NAME/$VERSION") catch { _ => fail Wrong { why: "a header that is none" } }
+}
+
+/// The addresses, once.
+priv fn Account.meet(mut a: Account) needs { http.Client } fails { Wrong } {
+    if !a.orders.is_empty() { return }
+    let from = a.directory.clone()
+    let d = a.fetch(to_ask(.Get, from)?)?
+    a.orders = text_of(d.body, "newOrder")
+    a.nonces = text_of(d.body, "newNonce")
+    a.accounts = text_of(d.body, "newAccount")
+    if a.orders.is_empty() || a.nonces.is_empty() || a.accounts.is_empty() { a.orders = ""; fail Wrong { why: "$from: no directory of an authority" } }
+}
+
+/// A signed request. The payload empty: only to read.
+priv fn Account.post(mut a: Account, url: str, payload: str) -> Word needs { http.Client } fails { Wrong } {
+    for _ in 0..4 {
+        if a.nonce.is_empty() { let _ = a.fetch(to_ask(.Head, a.nonces)?)? }
+        let account = if url == a.accounts { "" } else { a.place.clone() }
+        let text = signed(a.key, account, a.nonce, url, payload)
+        let r = to_ask(.Post, url)?.with_bytes_body(std.bytes.of_str(text)).with_header("content-type", "application/jose+json") catch { _ => fail Wrong { why: "a header that is none" } }
+        let s = a.fetch(r)?
+        if s.status < 300 { return s }
+        // A nonce that is too old: the answer has a fresh one.
+        if text_of(s.body, "type").ends_with(":badNonce") { continue }
+        fail Wrong { why: trouble_of(s.body, s.status) }
+    }
+    fail Wrong { why: "the authority takes none of its own nonces" }
+}
+
+/// Makes the account, or finds the one of this key.
+priv fn Account.join(mut a: Account) needs { http.Client } fails { Wrong } {
+    a.meet()?
+    if !a.place.is_empty() { return }
+    let url = a.accounts.clone()
+    let s = a.post(url, "{\"termsOfServiceAgreed\":true}")?
+    if s.place.is_empty() { fail Wrong { why: "the authority gave no address of the account" } }
+    a.place = s.place.clone()
+}
+
+/// Asks again until it is one of `ends`, two minutes at most.
+priv fn Account.until(mut a: Account, url: str, ends: Vec<str>) -> Word needs { http.Client, std.tasks.Tasks } fails { Wrong, std.tasks.Cancelled } {
+    for i in 0..60 {
+        let s = a.post(url, "")?
+        let state = text_of(s.body, "status")
+        if is_one_of(ends, state) { return s }
+        if state == "invalid" { fail Wrong { why: why_invalid(s.body) } }
+        std.tasks.sleep(std.time.millis(if i < 5 { 500 } else { 2000 }))?
+    }
+    fail Wrong { why: "the authority takes too long" }
+}
+
+/// The reason stands in one of the proofs, or in the order itself.
+priv fn why_invalid(v: std.json.Value) -> str {
+    for c in list_of(v, "challenges") { if c.get_first_view("error") is .Some(e) { return trouble_of(e, 0) } }
+    if v.get_first_view("error") is .Some(e) { return trouble_of(e, 0) }
+    "the authority refused the name"
+}
+
+/// A certificate for `name` with `key`: the chain, as PEM. What has to be shown on port 80 meanwhile goes through [[Certs]].
+pub fn Account.order(mut a: Account, name: str, key: [u8; 32]) -> str needs { http.Client, Certs, std.tasks.Tasks } fails { Wrong, std.tasks.Cancelled } {
+    a.join()?
+    let url = a.orders.clone()
+    let order = a.post(url, "{\"identifiers\":[{\"type\":\"dns\",\"value\":${std.json.encode(name)}}]}")?
+    if order.place.is_empty() { fail Wrong { why: "the authority gave no address of the order" } }
+    for one in list_of(order.body, "authorizations") { if one is .Str { value } { a.prove(value)? } }
+    let ready = a.until(order.place, ["ready", "valid"])?
+    if text_of(ready.body, "status") == "ready" {
+        let _ = a.post(text_of(ready.body, "finalize"), "{\"csr\":\"${base64_url(signing_request(name, key))}\"}")?
+    }
+    let done = a.until(order.place, ["valid"])?
+    a.post(text_of(done.body, "certificate"), "")?.text
+}
+
+priv fn Account.prove(mut a: Account, place: str) needs { http.Client, Certs, std.tasks.Tasks } fails { Wrong, std.tasks.Cancelled } {
+    let s = a.post(place, "")?
+    if text_of(s.body, "status") == "valid" { return }
+    let (word, url) = ("", "")
+    for c in list_of(s.body, "challenges") { if text_of(c, "type") == "http-01" { word = text_of(c, "token"); url = text_of(c, "url") } }
+    if word.is_empty() || !only(word, "-_") { fail Wrong { why: "the authority has no proof over port 80 for this name" } }
+    Certs.show(word, "$word.${fingerprint(a.key)}")
+    defer Certs.hide(word)
+    let _ = a.post(url, "{}")?
+    let _ = a.until(place, ["valid"])?
+}

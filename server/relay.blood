@@ -25,7 +25,9 @@ pub enum Order {
     /// The rows changed.
     World { world: World },
     /// A socket that listens already.
-    Listen { sid: str, raw: i32, fronted: bool },
+    Listen { sid: str, raw: i32, fronted: bool, tls: Option<proxy.proxy.ListenerTls> },
+    /// A visitor of a listener with TLS: from here on in the clear.
+    Come { raw: i32, peer: std.sys.IpAddr },
     Close { sid: str },
     /// From a worker: a connection to the target, or -1.
     Dialled { conn: u64, turn: u64, raw: i32 },
@@ -253,7 +255,7 @@ priv fn start(w: World, mut c: Conn, id: u64, whole: Option<u64>) needs { Floor,
     }
 }
 
-priv fn begin(w: World, mut c: Conn, id: u64, r: Request) needs { Floor, std.sys.Net, std.sys.Stdio, std.sys.Clock } {
+priv fn begin(w: World, mut c: Conn, id: u64, r: Request) needs { Floor, Certs, std.sys.Net, std.sys.Stdio, std.sys.Clock } {
     c.keep = r.keep
     c.old = r.old
     c.waits = r.waits
@@ -263,6 +265,12 @@ priv fn begin(w: World, mut c: Conn, id: u64, r: Request) needs { Floor, std.sys
     c.host = header_of(r.ask.headers, "host") ?? ""
     c.target = r.ask.target.clone()
     c.began = now_ms()
+    // The authority looks here for the word it gave us: before any door, and whatever that says.
+    let asked = std.text.from_utf8_slice(r.ask.target) ?? ""
+    if asked.starts_with(PROOF_PATH) && Certs.answer(asked[PROOF_PATH.len()..asked.len()].clone()) is .Some(word) {
+        reply_with(mut c, Reply { status: 200, headers: [head("content-type", "text/plain")], body: word.clone() }, r.ask.method == "HEAD")
+        return
+    }
     match decide(w, c.visitor, r.ask) {
         .Say { reply } => {
             // They wait for a word before they send: this is it, and the body never comes.
@@ -438,7 +446,7 @@ priv fn tunnel(mut c: Conn) -> bool {
 }
 
 /// One step with what is in the buffers. Whether anything changed.
-priv fn step(w: World, mut c: Conn, id: u64) -> bool needs { Floor, std.sys.Net, std.sys.Stdio, std.sys.Clock } {
+priv fn step(w: World, mut c: Conn, id: u64) -> bool needs { Floor, Certs, std.sys.Net, std.sys.Stdio, std.sys.Clock } {
     match c.phase {
         .Head => {
             if c.tx.len() >= FULL { return false }
@@ -464,7 +472,7 @@ priv fn step(w: World, mut c: Conn, id: u64) -> bool needs { Floor, std.sys.Net,
 }
 
 /// Moves all that can be moved now, for a while: others wait too.
-priv fn pump(w: World, mut c: Conn, id: u64, now: u64) needs { Floor, std.sys.Net, std.sys.Stdio, std.sys.Clock } {
+priv fn pump(w: World, mut c: Conn, id: u64, now: u64) needs { Floor, Certs, std.sys.Net, std.sys.Stdio, std.sys.Clock } {
     for _ in 0..32 {
         let moved = false
         match send(c.raw, mut c.tx) { .Some => moved = true, .End => { c.gone = true }, .Nothing => () }
@@ -515,7 +523,11 @@ priv fn tired(w: World, mut c: Conn, now: u64) needs { std.sys.Net, std.sys.Cloc
 
 // ── all of them ─────────────────────────────────────────────────────────────
 
-priv struct Ear { priv sid: str, priv raw: i32, priv fronted: bool }
+priv struct Ear { priv sid: str, priv raw: i32, priv fronted: bool, priv tls: Option<proxy.proxy.ListenerTls> }
+
+priv fn new_conn(raw: i32, visitor: Visitor, now: u64) -> Conn {
+    Conn { raw, visitor, rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), body: body_none(), held: std.bytes.Bytes.new(), up: no_up(), since: now }
+}
 
 /// Whom a token is for: a listener, a visitor, or the service of one.
 priv fn token(id: u64, side: u64) -> std.sys.Token { std.sys.Token { raw: id * 4 + side } }
@@ -542,7 +554,7 @@ priv fn look(mut p: std.sys.Poller, mut c: Conn, id: u64) needs { std.sys.Poll }
     c.up_eye = eye(mut p, c.up.raw, token(id, 1), c.up_eye, up)
 }
 
-priv fn tend_one(w: World, mut p: std.sys.Poller, mut conns: Map<u64, Conn>, id: u64, move c: Conn, now: u64) needs { Floor, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Clock } {
+priv fn tend_one(w: World, mut p: std.sys.Poller, mut conns: Map<u64, Conn>, id: u64, move c: Conn, now: u64) needs { Floor, Certs, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Clock } {
     pump(w, mut c, id, now)
     if !c.note.is_empty() {
         if Floor.may_say(now / 1000) { std.sys.Stdio.eprintln(std.text.trim(c.note)) }
@@ -555,7 +567,7 @@ priv fn tend_one(w: World, mut p: std.sys.Poller, mut conns: Map<u64, Conn>, id:
 
 /// Until it is cancelled. `first` is what the proxy knows when it begins.
 pub fn relay(first: World, ear: i32)
-    needs { Floor, Line, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError }
+    needs { Floor, Front, Certs, Line, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError }
 {
     let p = std.sys.Poll.open()?
     defer { std.sys.Poll.close(mut p) ?? () }
@@ -568,7 +580,7 @@ pub fn relay(first: World, ear: i32)
         for (_, e) in ears.entries() { close(e.raw) }
     }
     let room = Line.room().to_u64()
-    let most = if room < 512 { 128 } else if (room - 256) / 2 < MAX_CONNS { (room - 256) / 2 } else { MAX_CONNS }
+    let most = if room < 768 { 128 } else if (room - 256) / 4 < MAX_CONNS { (room - 256) / 4 } else { MAX_CONNS }
     let last: u64 = 0
     let swept = now_ms()
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity(512)
@@ -579,10 +591,15 @@ pub fn relay(first: World, ear: i32)
         while Floor.next_order() is .Some(o) {
             match o {
                 .World { world } => w = world.clone(),
-                .Listen { sid, raw, fronted } => {
+                .Listen { sid, raw, fronted, tls: own } => {
                     last += 1
                     let _ = eye(mut p, raw, token(last, 2), 0, 1)
-                    ears.insert(last, Ear { sid: sid.clone(), raw, fronted })
+                    ears.insert(last, Ear { sid: sid.clone(), raw, fronted, tls: own })
+                },
+                .Come { raw, peer } => {
+                    if conns.len() >= most { close(raw); continue }
+                    last += 1
+                    tend_one(w, mut p, mut conns, last, new_conn(raw, Visitor { peer, secure: true }, now), now)
                 },
                 .Close { sid } => {
                     let ids = [k for k in ears.keys_view() if ears.get_view(k) is .Some(e) && e.sid == sid]
@@ -606,20 +623,20 @@ pub fn relay(first: World, ear: i32)
             if side == 3 { continue }
             if side == 2 {
                 let .Some(open) = ears.get_view(id) else { continue }
-                let (raw, fronted) = (open.raw, open.fronted)
+                let (raw, fronted, own) = (open.raw, open.fronted, open.tls)
                 // A few at a time, then those who are here already.
                 for _ in 0..16 {
                     let listener = std.os.from_raw(raw)
                     let got: Option<std.os.Fd> = try std.sys.Net.accept_nonblocking(listener)
                     let _ = std.os.into_raw(move listener)
                     let .Some(fd) = got else { break }
-                    if conns.len() >= most { std.sys.Net.close_quiet(move fd); continue }
+                    if own is .None && conns.len() >= most { std.sys.Net.close_quiet(move fd); continue }
                     std.sys.Net.set_nonblocking(fd, true) ?? ()
                     let one = std.os.into_raw(move fd)
                     let _ = Line.tune(one)
+                    if own is .Some(t) { Front.take(Guest { raw: one, staging: t == .AcmeStaging }); continue }
                     last += 1
-                    let c = Conn { raw: one, visitor: Visitor { peer: visitor_ip(one), fronted }, rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), body: body_none(), held: std.bytes.Bytes.new(), up: no_up(), since: now }
-                    tend_one(w, mut p, mut conns, last, move c, now)
+                    tend_one(w, mut p, mut conns, last, new_conn(one, Visitor { peer: visitor_ip(one), fronted }, now), now)
                 }
                 continue
             }

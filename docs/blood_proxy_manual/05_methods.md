@@ -15,7 +15,8 @@ proxy domain_update '{"params":{"sid":"0101","enabled":false}}'
 | Methods | For |
 |---|---|
 | `domain_list` `domain_get` `domain_add` `domain_update` `domain_remove` | doors |
-| `listener_add` `listener_start` `listener_remove` `listener_status` | listeners. Adding one does not start it |
+| `listener_add` `listener_start` `listener_remove` `listener_status` | listeners. Adding one does not start it. `tls`: `acme` or `acme_staging` |
+| `certificate_list` | the names with a certificate, and what is wrong |
 | `publishable_list` | which services can be behind a door, and as what |
 | `service_list` `socket_list` | what runs here |
 | `endpoint_stop` `endpoint_start` `endpoint_list_stopped` | close a service to visitors (503), and open it. It is forgotten at a restart |

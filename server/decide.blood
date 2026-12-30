@@ -21,6 +21,8 @@ pub struct Visitor {
     pub peer: std.sys.IpAddr,
     /// The listener is behind a front that holds the certificate.
     pub fronted: bool = false,
+    /// The visitor came to us over TLS.
+    pub secure: bool = false,
 }
 
 pub struct Ask {
@@ -122,7 +124,7 @@ priv fn came(w: World, v: Visitor, headers: Vec<Header>) -> Came {
         if read_ip(parts[parts.len() - 1]) is .Some(x) { ip = x }
     }
     let said = if believed || v.fronted { std.text.trim(header_of(headers, "x-forwarded-proto") ?? "").lower() } else { "" }
-    let secure = said == "https" || v.fronted && said.is_empty()
+    let secure = v.secure || said == "https" || v.fronted && said.is_empty()
     // On this machine and over Mycelium nobody listens in.
     let safe = !v.fronted && !believed && (is_loopback(v.peer) || is_overlay(v.peer))
     Came { ip, secure, clear: !secure && !safe }

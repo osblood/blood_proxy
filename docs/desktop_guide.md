@@ -37,6 +37,7 @@ A name that ends in `.localhost` works at once, on this machine only. For any ot
 ## Admin
 
 - **Who may change it:** the machine itself, and the admins of the router. A visitor cannot, through no door.
-- **It has no certificates.** A gateway that has them stands before it. Name its address under *Settings*, or every visitor seems to come from the gateway.
+- **https by itself:** *Listeners*, listen on `[::]:443` with *Let's Encrypt*, and on `[::]:80` too. Each door with a public name then gets a certificate, and it is renewed in time. The list below the listeners says what is wrong with a name.
+- **Or behind a gateway** that has the certificates. Name its address under *Settings*, or every visitor seems to come from the gateway.
 - **A public name never opens the whole router**, for that has every service behind it. The proxy refuses such a door, and says what to write instead.
 - **When a page does not load:** `hproxy check`, then `hproxy --logs`. Every answer of 400 and above is in the log, without what comes after `?` and without keys.

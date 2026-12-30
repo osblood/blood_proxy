@@ -6,7 +6,7 @@ The contract is the same, and so is each method id. [The comparison](../../compa
 
 | What | Then |
 |---|---|
-| **Certificates of its own** (`tls` on a listener, Let's Encrypt) | put a gateway before it. `listener_add` with `tls` is refused and `certificate_list` is empty |
+| **TLS 1.2** on a listener with certificates | TLS 1.3 only: browsers since 2018 have it. An older client needs a gateway |
 | web pages for administration (`/ui`, `/admin`, `proxy.localhost`) | the screens in the Navigator |
 | the secrets `HERO_PROXY_*` | the setting `trusted_upstreams`; listeners are rows |
 | `--export`, `--seed`, `--plan`, `--apply` on the command line | the methods with the same names |
@@ -25,6 +25,9 @@ The contract is the same, and so is each method id. [The comparison](../../compa
 | redirects | may be remembered | `no-store`, for a door can be moved |
 | packing | brotli and gzip, everything | gzip, and only text of 860 bytes and more |
 | the log | nearly every request, who answered it, and a line when one takes longer than 10 seconds | answers of 400 and above |
+| proof for Let's Encrypt | on port 443 (TLS-ALPN-01) | on port 80 (HTTP-01): a listener there is needed too |
+| a renewal | by the library `rustls-acme` | when a third of the time is left |
+| a visitor who names no server in TLS | refused | gets the first certificate |
 | certificates of an `https` target | the roots in the program | the roots of the system |
 
-Blood is a young language, and its TLS was not looked at by others yet. For an `https` door over the internet that matters; the way in from a gateway does not use it.
+**The TLS of Blood is not audited, and its makers say not to use it in production.** That matters for a listener with certificates and for an `https` door. The way in from a gateway does not use it.

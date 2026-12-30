@@ -11,11 +11,13 @@
 | workers | `work.blood` | 128: names of other machines, TLS, folders, services |
 | pages, files | `files.blood`, `dav.blood` | folders, and the domain `vfs` |
 | WebSockets with calls | `talk.blood` | a second loop, for `allowed_methods` |
+| TLS | `front.blood` | four loops for listeners with certificates. They give the first loop the same bytes in the clear |
+| certificates | `certificates.blood`, `acme.blood` | one task: which names need one, asking for it, renewing it |
 | the state | `keeper.blood` | open listeners and closed services |
 
 ## What follows from it
 
-- A request to the router, a socket or a plain web server never waits for a worker. A folder, TLS or a service does take one. When all 128 are busy the visitor gets 503.
+- A request to the router, a socket or a plain web server never waits for a worker. A folder, an `https` target or a service does take one. When all 128 are busy the visitor gets 503.
 - A door is looked up in memory. After each change the loop gets the new doors whole.
 - What a slow visitor does not take is not read from the target either: memory does not grow.
 - Text is packed with gzip on the way when the visitor can read that: from files and services always, from others up to 128 kB.

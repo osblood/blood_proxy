@@ -22,6 +22,8 @@ clean() {
 
 is "--status" "$(code --status)" 0
 is "a wrong command" "$(code --nonsense)" 2
+# After a restart of the router or of us it takes a moment until it finds us.
+for _ in $(seq 100); do rpc domain_list '{}' | jq -e .result >/dev/null 2>&1 && break; sleep 0.1; done
 clean
 trap clean EXIT
 "$bin" listen $at >/dev/null

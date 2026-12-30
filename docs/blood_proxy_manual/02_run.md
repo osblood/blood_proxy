@@ -18,6 +18,8 @@ At the first start it makes 45 doors under `.localhost` (`code.localhost`, `api.
 | `hproxy close SID` | takes a door away |
 | `hproxy listeners` | where visitors come in; `*` is open |
 | `hproxy listen ADDRESS` | opens one now, and at each start: `[::]:8080`, `127.0.0.1:8090` |
+| `hproxy listen ADDRESS --certificates` | the same with TLS, and certificates of Let's Encrypt: [recipe](06_recipes.md) |
+| `hproxy certificates` | the names that have one, and what is wrong with the others |
 | `hproxy unlisten SID` | takes one away |
 | `hproxy services` | what can be behind a door |
 | `hproxy check` | what does not work |
@@ -28,6 +30,7 @@ At the first start it makes 45 doors under `.localhost` (`code.localhost`, `api.
 |---|---|
 | methods | `~/hero/var/sockets/local/blood_proxy/rpc_bin.sock`; as JSON through the router, `/local/blood_proxy/api/proxy/rpc` |
 | doors, listeners, settings | one SQLite file in `~/hero/var/blood_proxy/` |
+| certificates and their keys | `~/hero/var/blood_proxy/certificates/`, for this user only. Copy it with the rest, but show it to nobody |
 | log | `hproxy --logs` |
 
 There is no configuration file. A change works at once, without a restart.

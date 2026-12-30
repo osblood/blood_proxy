@@ -27,7 +27,7 @@ state f_error: string = ""
 state adding: bool = false
 state a_address: string = ""
 state a_notes: string = ""
-state a_front: bool = false
+state a_way: string = "none"
 state a_error: string = ""
 state ports: string = "80, 443, 8080"
 state answered: [int] = []
@@ -40,6 +40,9 @@ query doors = blood_proxy.proxy.domain_list()
 query heard = blood_proxy.proxy.listener_status()
     refresh every 30s
 query listeners = blood_proxy.proxy.listener_list_full()
+query certificates = blood_proxy.proxy.certificate_list()
+    refresh every 10s
+    when tab == "listeners"
 query fit = blood_proxy.proxy.publishable_list()
     when editing or tab == "services"
 query services = blood_proxy.proxy.service_list()
@@ -113,11 +116,19 @@ action start(sid: string) = call blood_proxy.proxy.listener_start(sid=sid)
         toast danger ("It does not listen: " + err.message)
         reload heard
 
-action listen = call blood_proxy.proxy.listener_add(params={address=a_address.trim(), notes=a_notes.trim(), tls_terminated_upstream=a_front})
+action listen = call blood_proxy.proxy.listener_add(params={address=a_address.trim(), notes=a_notes.trim(), tls_terminated_upstream=(a_way == "front")})
     on ok
         set adding = false
         start(sid=string(result.?sid.orValue("0000")))
         reload listeners
+    on err: set a_error = err.message
+
+action listen_tls = call blood_proxy.proxy.listener_add(params={address=a_address.trim(), notes=a_notes.trim(), tls="acme"})
+    on ok
+        set adding = false
+        start(sid=string(result.?sid.orValue("0000")))
+        reload listeners
+        reload certificates
     on err: set a_error = err.message
 
 action unlisten(sid: string, address: string) = call blood_proxy.proxy.listener_remove(sid=sid)
@@ -181,7 +192,7 @@ Column gap=4 padding=5
                 on click
                     set a_address = ""
                     set a_notes = ""
-                    set a_front = false
+                    set a_way = "none"
                     set a_error = ""
                     set adding = true
         elif tab == "checks"
@@ -217,8 +228,8 @@ Column gap=4 padding=5
                 Text l.?notes.orValue("")
             Col "Starts by itself" by=(l.auto_start ? "Yes" : "No")
                 Text (l.auto_start ? "Yes" : "No")
-            Col "Encryption" by=(l.tls_terminated_upstream ? "By what stands before it" : "None")
-                Text (l.tls_terminated_upstream ? "By what stands before it" : "None")
+            Col "Encryption" by=(l.?tls.hasValue() ? "Certificates of Let's Encrypt" : l.tls_terminated_upstream ? "By what stands before it" : "None")
+                Text (l.?tls.hasValue() ? "Certificates of Let's Encrypt" : l.tls_terminated_upstream ? "By what stands before it" : "None")
             Col "State" by=(bound.exists(b, b.sid == string(l.?sid.orValue("0000"))) ? "Listens" : "Does not listen")
                 Pill (bound.exists(b, b.sid == string(l.?sid.orValue("0000"))) ? "Listens" : "Does not listen") tone=(bound.exists(b, b.sid == string(l.?sid.orValue("0000"))) ? "success" : "neutral")
             Col "" width="170px" sort=false
@@ -230,6 +241,19 @@ Column gap=4 padding=5
                         on click: unlisten(sid=string(l.?sid.orValue("0000")), address=l.address)
             empty
                 EmptyState "No listeners yet" icon="globe"
+        LoadError of=certificates title="Could not read the certificates" method="blood_proxy.proxy.certificate_list" retry=true
+            on retry: reload certificates
+        if listeners.?value.orValue([]).exists(l, l.?tls.hasValue())
+            Heading "Certificates"
+            Table certificates.?value.orValue([]) as c key=(c.domain + (c.staging ? " test" : "")) search=false loading=certificates.loading
+                Col "Name" by=c.domain
+                    Text (c.domain + (c.staging ? " (test)" : ""))
+                Col "State" by=c.state
+                    Pill (c.state == "active" ? "In use" : c.state == "failed" ? "Failed" : "Waiting") tone=(c.state == "active" ? "success" : c.state == "failed" ? "danger" : "warning")
+                Col "What is wrong" by=c.?error.orValue("")
+                    Text c.?error.orValue("")
+                empty
+                    EmptyState "No door has a public name yet" icon="globe"
     elif tab == "services"
         LoadError of=services title="Could not look for services" method="blood_proxy.proxy.service_list" retry=true
             on retry: reload services
@@ -374,16 +398,18 @@ Column gap=4 padding=5
                 TextInput value<=>a_address placeholder="127.0.0.1:8090" mono=true focus=true
             Field "What for" hint="May stay empty"
                 TextInput value<=>a_notes
-            Checkbox "A gateway with a certificate stands before it" value<=>a_front
+            Field "Encryption" hint=(a_way == "acme" ? "Each door with a public name gets a certificate by itself. Use [::]:443, and listen on [::]:80 as well: Let's Encrypt looks there. The name has to lead here." : a_way == "front" ? "A web server with the certificate stands before this proxy." : "For this machine, or a network that you trust.")
+                Segmented options=["none", "acme", "front"] labels=["None", "Let's Encrypt", "By a gateway"] value<=>a_way
             if a_error != ""
                 Alert a_error title="Not made" tone=danger
         slot actions
             Button "Cancel"
                 on click: set adding = false
-            Button "Listen" tone=primary disabled=(a_address.trim() == "" or listen.running)
+            Button "Listen" tone=primary disabled=(a_address.trim() == "" or listen.running or listen_tls.running)
                 on click
                     set a_error = ""
-                    listen()
+                    if a_way == "acme": listen_tls()
+                    if a_way != "acme": listen()
     Modal title="What stands before this proxy" open=changing
         on close: set changing = false
         Field "Addresses" hint="IP addresses with a comma between them. Empty: nobody is believed."

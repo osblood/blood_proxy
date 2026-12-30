@@ -1,0 +1,260 @@
+/// Which names have a certificate, and how it is with the others. Nothing is configured: while a listener with `tls` is
+/// open, each door with a public name gets a certificate of its own, and it is renewed long before it ends. So a name that
+/// is wrong never takes another one down.
+///
+/// Keys and certificates are in `$PATH_VAR/blood_proxy/certificates`, and only this user can read them.
+namespace proxy
+
+/// Milliseconds. The doors are looked at this often.
+priv const LOOK_AGAIN: u64 = 5_000
+/// For what costs nothing at the authority: a name without DNS, no listener on port 80.
+priv const HERE_AGAIN: u64 = 60_000
+/// After the first failure: often it was a moment only. After that four an hour: Let's Encrypt allows five.
+priv const FIRST_RETRY: u64 = 60_000
+priv const NEXT_RETRY: u64 = 900_000
+
+/// One name at one authority.
+pub struct Held {
+    pub name: str,
+    pub staging: bool,
+    /// PEM. Empty: there is none yet.
+    pub chain: str = "",
+    pub key: str = "",
+    pub state: proxy.proxy.CertificateState = .Waiting,
+    /// Seconds.
+    pub changed_at: i64,
+    pub error: Option<str> = .None,
+    /// Seconds: when to ask for a new one.
+    pub renew_at: i64 = 0,
+    /// Milliseconds of the clock that only goes forward: not before.
+    pub not_before: u64 = 0,
+    pub failures: u64 = 0,
+}
+
+/// A certificate that is there stays in use when its renewal fails.
+pub fn Held.failed(mut h: Held, why: str, second: i64, ms: u64) {
+    if h.chain.is_empty() { h.state = .Failed }
+    h.error = .Some(why.clone())
+    h.changed_at = second
+    h.not_before = ms + (if h.failures == 0 { FIRST_RETRY } else { NEXT_RETRY })
+    h.failures += 1
+}
+
+/// Not a failure: it was not asked for yet.
+pub fn Held.waits(mut h: Held, why: str, second: i64, ms: u64) {
+    if h.error is .Some(e) && e == why { h.not_before = ms + HERE_AGAIN; return }
+    if h.chain.is_empty() { h.state = .Waiting }
+    h.error = .Some(why.clone())
+    h.changed_at = second
+    h.not_before = ms + HERE_AGAIN
+}
+
+/// Takes a certificate in use, when it is good for this key and this name. A third of its time before the end it is renewed.
+pub fn Held.use_it(mut h: Held, chain: str, key: str, second: i64) fails { Wrong } {
+    let id = tls.ServerIdentity.from_pem(std.bytes.of_str(chain), std.bytes.of_str(key), [h.name.clone()]) catch { e => fail Wrong { why: "the certificate cannot be used: $e" } }
+    let first = id.chain[0].clone()
+    id.wipe()
+    let c = tls.Cert.parse(first) catch { _ => fail Wrong { why: "the certificate cannot be read" } }
+    if c.not_after <= second { fail Wrong { why: "the certificate is over" } }
+    h.chain = chain.clone()
+    h.key = key.clone()
+    h.state = .Active
+    h.changed_at = second
+    h.error = .None
+    h.renew_at = c.not_after - (c.not_after - c.not_before) / 3
+    h.not_before = 0
+    h.failures = 0
+}
+
+/// The names to have a certificate for: what an open door is on, and the internet can ask for.
+pub fn names_of(doors: Vec<proxy.proxy.DomainRoute>) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in doors {
+        if !d.enabled || d.auth_mode == .Deny { continue }
+        let n = std.text.trim(d.domain).lower()
+        while n.ends_with(".") { n = n[0..n.len() - 1].clone() }
+        if is_public_name(n) && !is_one_of(out, n) { out.push(n) }
+    }
+    out.sort()
+    out
+}
+
+pub struct Cabinet { priv version: u64, priv held: Vec<Held>, priv words: Map<str, str> }
+
+pub fn Cabinet.new() -> Cabinet { Cabinet { version: 1, held: [], words: Map.new() } }
+
+pub shareable service Certs {
+    fn folder() -> str
+    /// Empty is Let's Encrypt. Only a test has another one.
+    fn authority() -> str
+    /// Another number when a certificate came or went.
+    fn version() -> u64
+    fn in_use(staging: bool) -> Vec<Held>
+    fn all() -> Vec<Held>
+    fn put(h: Held)
+    /// Forgets the names that are not wanted any more.
+    fn only_these(staging: bool, names: Vec<str>)
+    /// What the authority looks for on port 80.
+    fn show(word: str, answer: str)
+    fn hide(word: str)
+    fn answer(word: str) -> Option<str>
+}
+
+pub layer Certs.On(folder: str, authority: str, all: std.sync.Mutex<Cabinet>): Certs {
+    fn folder() -> str { folder.clone() }
+    fn authority() -> str { authority.clone() }
+    fn version() -> u64 { all.with { mut m => m.version } }
+    fn in_use(staging: bool) -> Vec<Held> { all.with { mut m => [h.clone() for h in m.held if h.staging == staging && !h.chain.is_empty()] } }
+    fn all() -> Vec<Held> { all.with { mut m => m.held.clone() } }
+    fn put(h: Held) {
+        all.with { mut m =>
+            let had = ""
+            let rest: Vec<Held> = []
+            for o in m.held { if o.name == h.name && o.staging == h.staging { had = o.chain.clone() } else { rest.push(o.clone()) } }
+            if had != h.chain { m.version += 1 }
+            rest.push(h.clone())
+            m.held = rest
+        }
+    }
+    fn only_these(staging: bool, names: Vec<str>) {
+        all.with { mut m =>
+            let rest = [h.clone() for h in m.held if h.staging != staging || is_one_of(names, h.name)]
+            if rest.len() != m.held.len() { m.version += 1 }
+            m.held = rest
+        }
+    }
+    fn show(word: str, answer: str) { all.with { mut m => { m.words.insert(word.clone(), answer.clone()) } } }
+    fn hide(word: str) { all.with { mut m => { let _ = m.words.remove(word) } } }
+    fn answer(word: str) -> Option<str> { all.with { mut m => m.words.lookup(word) } }
+}
+
+// ── on the disk ─────────────────────────────────────────────────────────────
+
+priv fn folder_for_us(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { std.sys.Fs.create_dir_mode(path, 448)? }
+}
+
+/// Whole or not at all, and for this user only (0600).
+priv fn keep_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next = "$path.new"
+    if std.sys.Fs.exists(next)? { std.sys.Fs.remove(next)? }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(next), .CreateNew, 384)?
+    try { std.sys.Fs.write_all(fd, std.bytes.of_str(text))?; std.sys.Fs.sync(fd, .Stable)? } catch { e => { std.sys.Fs.close(move fd) ?? (); fail e } }
+    std.sys.Fs.close(move fd)?
+    std.sys.Fs.rename(next, path)?
+}
+
+priv fn read_key(path: str) -> Option<[u8; 32]> needs { std.sys.Fs } {
+    let pem = std.sys.Fs.read(path) catch { _ => return .None }
+    try {
+        let s = tls.ServerKey.from_pem(pem)?.into_p256_secret()?
+        let out = s.expose()
+        s.wipe()
+        .Some(out)
+    } catch { _ => .None }
+}
+
+priv fn new_key() -> [u8; 32] needs { std.sys.Random } fails { Wrong } {
+    for _ in 0..8 {
+        let k = chance() catch { _ => fail Wrong { why: "no random numbers" } }
+        if tls.p256_scalar_valid(k) { return k }
+    }
+    fail Wrong { why: "no random numbers" }
+}
+
+priv fn as_pem(key: [u8; 32]) -> str fails { Wrong } {
+    let pem = tls.p256_pkcs8_pem(key) catch { _ => fail Wrong { why: "a key that is none" } }
+    std.text.from_utf8(pem) catch { _ => fail Wrong { why: "a key that is none" } }
+}
+
+// ── the task ────────────────────────────────────────────────────────────────
+
+/// Whether a name can be asked for now. Some: what is missing here.
+priv fn missing(name: str, open: Vec<proxy.proxy.Listener>) -> Option<str> needs { std.sys.Dns } {
+    let on_80 = false
+    for l in open { if l.tls is .None && read_address(l.address) is .Some(a) && a.1 == 80 { on_80 = true } }
+    if !on_80 { return .Some("the proof needs an open listener on port 80, without tls") }
+    let there = std.sys.Dns.resolve(name) catch { _ => return .Some("the name has no DNS yet") }
+    if there.is_empty() { .Some("the name has no DNS yet") } else { .None }
+}
+
+pub fn keep_certificates()
+    needs { Certs, Floor, Keeper, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
+{
+    while !Floor.is_over() {
+        try { look_after(Certs.folder(), Certs.authority())? } catch {
+            rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("certificates: $text"),
+            std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("certificates: $kind"),
+            std.tasks.Cancelled => return,
+        }
+        if (try std.tasks.sleep(std.time.millis(LOOK_AGAIN.to_i64()))) is .Err(_) { return }
+    }
+}
+
+priv fn look_after(folder: str, authority: str)
+    needs { Certs, Floor, Keeper, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault, std.sys.IoError, std.tasks.Cancelled }
+{
+    let ids = [s.clone() for (s, _) in Keeper.open()]
+    let open = [l.clone() for l in store.all<proxy.proxy.Listener>()? if is_one_of(ids, l.sid ?? "")]
+    let names = names_of(store.all<proxy.proxy.DomainRoute>()?)
+    let theirs = if authority.is_empty() { [directory_of(false), directory_of(true)] } else { [authority.clone(), authority.clone()] }
+    for staging in [false, true] {
+        let directory = theirs[if staging { 1 } else { 0 }].clone()
+        let mine: proxy.proxy.ListenerTls = if staging { .AcmeStaging } else { .Acme }
+        let wanted: Vec<str> = []
+        for l in open { if l.tls is .Some(t) && t == mine { wanted = names.clone() } }
+        Certs.only_these(staging, wanted)
+        if wanted.is_empty() { continue }
+        let place = "$folder/${if staging { "staging" } else { "production" }}"
+        folder_for_us(folder)?
+        folder_for_us(place)?
+        let known = [h.name.clone() for h in Certs.all() if h.staging == staging]
+        for n in wanted {
+            if is_one_of(known, n) { continue }
+            let h = Held { name: n.clone(), staging, changed_at: second_now() }
+            let chain = std.sys.Fs.read_text("$place/$n/chain.pem") ?? ""
+            if !chain.is_empty() {
+                h.use_it(chain, std.sys.Fs.read_text("$place/$n/key.pem") ?? "", second_now()) catch { Wrong { why } => std.sys.Stdio.eprintln("certificate of $n on the disk: $why") }
+            }
+            Certs.put(h)
+        }
+        for h in Certs.all() {
+            if h.staging != staging || Floor.is_over() || now_ms() < h.not_before || !h.chain.is_empty() && second_now() < h.renew_at { continue }
+            let next = h.clone()
+            if missing(h.name, open) is .Some(why) { next.waits(why, second_now(), now_ms()) } else {
+                std.sys.Stdio.eprintln("certificate of ${h.name}: asked for")
+                try {
+                    ask_for(mut next, place, directory, !authority.is_empty())?
+                    std.sys.Stdio.eprintln("certificate of ${h.name}: in use")
+                } catch {
+                    Wrong { why } => { next.failed(why, second_now(), now_ms()); std.sys.Stdio.eprintln(on_a_line("certificate of ${h.name}: $why")) },
+                    std.sys.IoError { kind, .. } => next.failed("cannot be kept: $kind", second_now(), now_ms()),
+                    std.tasks.Cancelled => fail std.tasks.Cancelled {},
+                }
+            }
+            Certs.put(next)
+        }
+    }
+}
+
+priv fn second_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// From the question to the files on the disk. `near`: the authority is on this network, in a test.
+priv fn ask_for(mut h: Held, place: str, directory: str, near: bool)
+    needs { Certs, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks } fails { Wrong, std.sys.IoError, std.tasks.Cancelled }
+{
+    let had = read_key("$place/account.pem")
+    let key = had ?? new_key()?
+    if had is .None { keep_file("$place/account.pem", as_pem(key)?)?; keep_file("$place/account.url", "")? }
+    let account = Account.new(directory, key, std.text.trim(std.sys.Fs.read_text("$place/account.url") ?? ""))
+    let before = account.place.clone()
+    let own = new_key()?
+    let chain = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_private_ips: near }) } { account.order(h.name, own)? }
+    if account.place != before { keep_file("$place/account.url", account.place)? }
+    let pem = as_pem(own)?
+    h.use_it(chain, pem, second_now())?
+    folder_for_us("$place/${h.name}")?
+    // The key first: when it stops between the two, they do not fit, and a new one is asked for.
+    keep_file("$place/${h.name}/key.pem", pem)?
+    keep_file("$place/${h.name}/chain.pem", chain)?
+}

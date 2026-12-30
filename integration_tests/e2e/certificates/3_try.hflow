@@ -1,0 +1,5 @@
+# From the first question to a renewal, and what visitors see.
+flow blood_proxy_cert_try "Certificates come, are used, and are renewed"
+input box: string
+a = blood_proxy_e2e_sh(box=box, script='python3 -I /opt/hero/bin/try.py')
+output said = a.stdout

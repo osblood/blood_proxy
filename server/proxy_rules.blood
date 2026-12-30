@@ -11,7 +11,7 @@ impl store.Rules for Listener {
     fn before(mut x: Self) fails { rpcbin.Fault } {
         x.address = std.text.trim(x.address)
         if proxy.read_address(x.address) is .None { fail store.refused("address: '${x.address}' is no address with a port, such as [::]:8080") }
-        if x.tls is .Some(_) { fail store.refused("tls: this proxy holds no certificates; put a web server in front and use tls_terminated_upstream") }
+        if x.tls is .Some(_) && x.tls_terminated_upstream { fail store.refused("tls and tls_terminated_upstream exclude each other: one of the two holds the certificate") }
     }
 }
 

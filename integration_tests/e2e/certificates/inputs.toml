@@ -1,0 +1,6 @@
+image = "localhost/test_blood_proxy_python"
+tag = "1"
+network = "test_blood_proxy_cert_net"
+box = "test_blood_proxy_cert"
+repo = "/home/builder/hero/code/blood_proxy"
+bin = "/home/builder/hero/bin"

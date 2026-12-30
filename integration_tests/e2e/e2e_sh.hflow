@@ -3,10 +3,11 @@ flow blood_proxy_e2e_sh "Run a script inside a box"
 
 input box: string
 input script: string
+input user: string = 'hero'
 
 fn verdict(code: int, out: string, errout: string) -> string = code == 0 ? 'ok' : 'exit ' + string(code) + ': ' + errout + ' ' + out
 
-started = hero_system_sal.container.container_exec(req={id=box, cmd=['bash', '-euo', 'pipefail', '-c', script], user='hero', timeout_ms=280000u})
+started = hero_system_sal.container.container_exec(req={id=box, cmd=['bash', '-euo', 'pipefail', '-c', script], user=user, timeout_ms=280000u})
     label "Start the script"
     no retry
 
@@ -15,9 +16,23 @@ finished = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=29000
     timeout 300s
     no retry
 
+# One wait lasts a minute at most. These end at once when the script is done.
+second = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=290000u})
+    after finished
+    timeout 300s
+    no retry
+third = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=290000u})
+    after second
+    timeout 300s
+    no retry
+fourth = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=290000u})
+    after third
+    timeout 300s
+    no retry
+
 res = hero_system_sal.container.container_exec_result(op_id=started.op_id)
     label "Read what it said"
-    after finished
+    after fourth
     no retry
 
 ok = validate verdict(res.?exit_code.orValue(-1), res.?stdout.orValue(''), res.?stderr.orValue('')) as 'ok'

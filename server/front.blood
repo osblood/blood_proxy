@@ -1,0 +1,228 @@
+/// The visitors of a listener with certificates of its own. A few loops do the TLS, and the relay gets the same bytes in
+/// the clear, over a pair of sockets, as if the visitor had come to it. They are apart from the relay, for a handshake is
+/// work for the processor, and nobody else should wait for it.
+namespace proxy
+
+/// How many loops.
+pub const FRONTS: u64 = 4
+/// Visitors of one loop.
+priv const MOST_SEATS: u64 = 2048
+priv const HANDSHAKE_WITHIN: u64 = 10_000
+
+/// A visitor whom nobody greeted yet.
+@derive(Copy)
+pub struct Guest { pub raw: i32, pub staging: bool }
+
+pub shareable service Front {
+    fn take(g: Guest)
+    fn next_guest() -> Option<Guest>
+}
+
+pub layer Front.On(guests: std.sync.Channel<Guest>, turn: std.sync.Atomic<u64>, bells: Vec<Bell>): Front needs { std.sys.Net } {
+    fn take(g: Guest) {
+        if guests.try_send(g) is .Ok(_) { ring(bells[turn.fetch_add(1, .Relaxed) % bells.len()].ring) } else { close(g.raw) }
+    }
+    fn next_guest() -> Option<Guest> { if guests.try_recv() is .Ok(g) { .Some(g) } else { .None } }
+}
+
+priv enum Seat {
+    Empty,
+    Greeting { hs: tls.io.Handshake, raw: i32, eye: u8 },
+    Open { s: tls.io.Stream, t: Through },
+    /// The last word is still on its way.
+    Leaving { rest: tls.io.Closing, raw: i32, eye: u8, until: u64 },
+}
+
+/// The way between a visitor and the relay.
+priv struct Through {
+    priv raw: i32,
+    priv pair: i32,
+    priv eye: u8 = 0,
+    priv pair_eye: u8 = 0,
+    /// From the visitor, not yet with the relay.
+    priv rx: std.bytes.Bytes,
+    /// The visitor sends no more.
+    priv ended: bool = false,
+    priv since: u64,
+}
+
+/// The certificates of one authority, as TLS wants them. None: there is no certificate yet.
+priv struct Desk { priv version: u64, priv server: Option<tls.TlsServer> }
+
+priv fn Desk.renew(mut d: Desk, staging: bool) needs { Certs } {
+    let now = Certs.version()
+    if now == d.version { return }
+    d.version = now
+    let all = Vec.new_linear<tls.ServerIdentity>()
+    for c in Certs.in_use(staging) {
+        let one: Option<tls.ServerIdentity> = try tls.ServerIdentity.from_pem(std.bytes.of_str(c.chain), std.bytes.of_str(c.key), [c.name.clone()])
+        match move one { .Some(x) => all.push_linear(move x), .None => () }
+    }
+    // HTTP/1.1 only: the doors are found by the `Host` header.
+    let next: Option<tls.TlsServer> = if all.is_empty_linear() { let none = tls.ServerConfig { identities: move all }; none.wipe(); .None } else {
+        try tls.TlsServer.from_config(tls.ServerConfig { identities: move all, alpn: ["http/1.1"] })
+    }
+    match std.mem.replace(mut d.server, move next) { .Some(old) => old.close(), .None => () }
+}
+
+priv fn Desk.shut(move d: Desk) {
+    let Desk { server, .. } = d
+    match move server { .Some(x) => x.close(), .None => () }
+}
+
+priv fn greet(d: Desk, raw: i32, now: u64) -> Seat needs { std.sys.Net, std.sys.Random } {
+    match d.server {
+        .Some(server) => {
+            let seed = chance() catch { _ => { close(raw); return .Empty } }
+            .Greeting { hs: tls.io.Handshake.server(server, std.os.from_raw(raw), seed, now, HANDSHAKE_WITHIN), raw, eye: 0 }
+        },
+        .None => { close(raw); .Empty },
+    }
+}
+
+priv fn drop_seat(move x: Seat) needs { std.sys.Net } {
+    match move x {
+        .Empty => (),
+        .Greeting { hs, .. } => hs.close(),
+        .Open { s, t } => { s.close(); close(t.pair) },
+        .Leaving { rest, .. } => rest.close(),
+    }
+}
+
+/// Says goodbye, so that the visitor knows that the answer is whole.
+priv fn leave(move s: tls.io.Stream, t: Through, now: u64) -> Seat needs { std.sys.Net } {
+    close(t.pair)
+    match s.shutdown_write() {
+        .Pending { closing } => .Leaving { rest: closing, raw: t.raw, eye: t.eye, until: now + STALLED },
+        .Done => .Empty,
+        .Failed { .. } => .Empty,
+    }
+}
+
+/// Moves what is there, in both directions, and gives the seat back as it is then. True: there may be more at once.
+priv fn move_on(mut p: std.sys.Poller, move given: Seat, id: u64, now: u64) -> (Seat, bool) needs { Floor, Line, std.sys.Net, std.sys.Poll } {
+    match move given {
+        .Empty => (.Empty, false),
+        .Leaving { rest, raw, eye: had, until } => {
+            if now > until { rest.close(); return (.Empty, false) }
+            match rest.finish() {
+                .Pending { closing } => { let e = eye(mut p, raw, token(id, 0), had, 2); (.Leaving { rest: closing, raw, eye: e, until }, false) },
+                .Done => (.Empty, false),
+                .Failed { .. } => (.Empty, false),
+            }
+        },
+        .Greeting { hs, raw, eye: had } => {
+            let next = hs.drive(now) catch { _ => return (.Empty, false) }
+            match move next {
+                .Waiting { hs: on } => {
+                    let want: u8 = if on.wants_write() { 3 } else { 1 }
+                    let e = eye(mut p, raw, token(id, 0), had, want)
+                    (.Greeting { hs: on, raw, eye: e }, false)
+                },
+                .Open { stream } => {
+                    let (a, b) = open_pair() catch { _ => { stream.close(); return (.Empty, false) } }
+                    std.sys.Net.set_nonblocking(a, true) ?? ()
+                    std.sys.Net.set_nonblocking(b, true) ?? ()
+                    let t = Through { raw, pair: std.os.into_raw(move a), eye: had, rx: std.bytes.Bytes.new(), since: now }
+                    Floor.order(.Come { raw: std.os.into_raw(move b), peer: visitor_ip(raw) })
+                    carry(mut p, move stream, move t, id, now)
+                },
+            }
+        },
+        .Open { s, t } => carry(mut p, move s, move t, id, now),
+    }
+}
+
+priv fn carry(mut p: std.sys.Poller, move first: tls.io.Stream, move given: Through, id: u64, now: u64) -> (Seat, bool) needs { std.sys.Net, std.sys.Poll } {
+    let t = given
+    let more = true
+    let s = loop (s: tls.io.Stream = first, i: u64 = 0) {
+        if i == 8 || !more { break s }
+        more = false
+        // From the visitor.
+        if !t.rx.is_empty() {
+            match send(t.pair, mut t.rx) { .Some => { t.since = now; more = true }, .Nothing => (), .End => return (leave(move s, t, now), false) }
+        }
+        let on = s
+        if t.rx.is_empty() && !t.ended {
+            let (after, flow) = on.read(mut t.rx)
+            on = after
+            match flow {
+                .Moved { .. } => { t.since = now; more = true },
+                .Blocked => (),
+                .Ended => { t.ended = true; finish_sending(t.pair) },
+                .Failed { .. } => { on.close(); close(t.pair); return (.Empty, false) },
+            }
+        }
+        // To the visitor. Not before what we gave last has gone.
+        if on.wants_write() {
+            let had = on.pending_write()
+            if on.flush() is .Failed { .. } { on.close(); close(t.pair); return (.Empty, false) }
+            if on.pending_write() < had { t.since = now }
+        }
+        if !on.wants_write() {
+            let part = std.bytes.Bytes.new()
+            match recv(t.pair, mut part, PIECE) {
+                .Some => {
+                    t.since = now
+                    more = true
+                    let (after, flow) = on.write(part.view_of())
+                    on = after
+                    if !(flow is .Moved { .. }) { on.close(); close(t.pair); return (.Empty, false) }
+                },
+                .Nothing => (),
+                .End => return (leave(move on, t, now), false),
+            }
+        }
+        continue(on, i + 1)
+    }
+    if (s.wants_write() || !t.rx.is_empty()) && now > t.since + STALLED { s.close(); close(t.pair); return (.Empty, false) }
+    let want: u8 = (if !t.ended && t.rx.is_empty() { 1u8 } else { 0u8 }) | (if s.wants_write() { 2u8 } else { 0u8 })
+    let there: u8 = (if !s.wants_write() { 1u8 } else { 0u8 }) | (if !t.rx.is_empty() { 2u8 } else { 0u8 })
+    t.eye = eye(mut p, t.raw, token(id, 0), t.eye, want)
+    t.pair_eye = eye(mut p, t.pair, token(id, 1), t.pair_eye, there)
+    (.Open { s, t }, more)
+}
+
+/// Until it is over.
+pub fn front(ear: i32) needs { Front, Certs, Floor, Line, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { std.sys.IoError } {
+    let p = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut p) ?? () }
+    let _ = eye(mut p, ear, token(0, 3), 0, 1)
+    let (real, staging) = (Desk { version: 0, server: .None }, Desk { version: 0, server: .None })
+    let seats = Vec.new_linear<Seat>()
+    let free: Vec<u64> = []
+    let hot: Vec<u64> = []
+    let swept = now_ms()
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(256)
+    while !Floor.is_over() {
+        let _ = std.sys.Poll.wait(mut p, mut events, .Some(if hot.is_empty() { 500_000_000 } else { 0 })) ?? 0
+        let now = now_ms()
+        hush(ear)
+        let ids = std.mem.take(mut hot)
+        for e in events { if e.token.raw % 4 != 3 && !ids.contains(e.token.raw / 4) { ids.push(e.token.raw / 4) } }
+        events.clear()
+        while Front.next_guest() is .Some(g) {
+            if free.is_empty() && seats.len_linear() >= MOST_SEATS { close(g.raw); continue }
+            let seat = if g.staging { staging.renew(true); greet(staging, g.raw, now) } else { real.renew(false); greet(real, g.raw, now) }
+            let at: Option<u64> = try free.pop()
+            match at {
+                .Some(i) => { drop_seat(std.mem.replace(mut seats[i], move seat)); ids.push(i) },
+                .None => { seats.push_linear(move seat); ids.push(seats.len_linear() - 1) },
+            }
+        }
+        if now >= swept + 1000 {
+            swept = now
+            ids = [i for i in 0..seats.len_linear()]
+        }
+        for i in ids {
+            if i >= seats.len_linear() || seats[i] is .Empty { continue }
+            let (after, more) = move_on(mut p, std.mem.replace(mut seats[i], Seat.Empty), i, now)
+            if after is .Empty { free.push(i) } else if more { hot.push(i) }
+            drop_seat(std.mem.replace(mut seats[i], move after))
+        }
+    }
+    for x in move seats { drop_seat(move x) }
+    real.shut()
+    staging.shut()
+}

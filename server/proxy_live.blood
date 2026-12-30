@@ -30,7 +30,7 @@ priv fn need_domain(d: DomainRoute) needs { proxy.Behind, proxy.Line, std.sys.Ne
     }
 }
 
-pub layer ProxyApi.Live: ProxyApi needs { proxy.Keeper, proxy.Floor, proxy.Behind, proxy.Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+pub layer ProxyApi.Live: ProxyApi needs { proxy.Keeper, proxy.Certs, proxy.Floor, proxy.Behind, proxy.Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     fn service_list() -> std.Vec<ServiceInfo> fails { rpcbin.Fault } {
         [ServiceInfo { name: n.clone(), socket_path: p.clone(), socket_type: .Openrpc, status: if up { .Ok } else { .Unreachable } } for (n, p, up) in proxy.sockets_here()]
     }
@@ -134,8 +134,11 @@ pub layer ProxyApi.Live: ProxyApi needs { proxy.Keeper, proxy.Floor, proxy.Behin
         proxy.open_listener(l) catch { proxy.Wrong { why } => fail rpcbin.Fault { status: 1, code: -32603, text: why } }
         true
     }
-    /// A front holds them, never this proxy.
-    fn certificate_list() -> std.Vec<Certificate> fails { rpcbin.Fault } { [] }
+    fn certificate_list() -> std.Vec<Certificate> fails { rpcbin.Fault } {
+        let all = proxy.Certs.all()
+        all.sort_by { a, b => std.text.cmp(a.name, b.name) }
+        [Certificate { domain: h.name.clone(), state: h.state, staging: h.staging, changed_at: rpcbin.Time { secs: h.changed_at }, error: h.error.clone() } for h in all]
+    }
     fn mycelium_info() -> MyceliumInfo fails { rpcbin.Fault } { proxy.mycelium_now() }
     fn diag_run() -> std.Vec<DiagTest> fails { rpcbin.Fault } {
         let out: Vec<DiagTest> = []
@@ -149,6 +152,9 @@ pub layer ProxyApi.Live: ProxyApi needs { proxy.Keeper, proxy.Floor, proxy.Behin
             let here = if ip == (proxy.read_ip("::") ?? ip) || ip == (proxy.read_ip("0.0.0.0") ?? ip) { proxy.read_ip("127.0.0.1") ?? ip } else { ip }
             let ok = proxy.is_open(here, port)
             out.push(DiagTest { category: .Port, name: "port $port", ok, detail: if ok { "takes connections" } else { "takes no connections" } })
+        }
+        for h in proxy.Certs.all() {
+            out.push(DiagTest { category: .Listener, name: "certificate of ${h.name}", ok: h.state == .Active && h.error is .None, detail: h.error.clone() ?? (if h.state == .Active { "in use" } else { "asked for" }) })
         }
         if out.is_empty() { out.push(DiagTest { category: .Listener, name: "listeners", ok: false, detail: "there is none: nobody can reach this proxy" }) }
         let all = proxy.sockets_here()

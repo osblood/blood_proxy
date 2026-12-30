@@ -59,7 +59,7 @@ pub fn open_listener(l: proxy.proxy.Listener) needs { Keeper, Floor, std.sys.Net
     }
     std.sys.Net.set_nonblocking(fd, true) ?? ()
     Keeper.opened(sid, l.address)
-    Floor.order(.Listen { sid: sid.clone(), raw: std.os.into_raw(move fd), fronted: l.tls_terminated_upstream })
+    Floor.order(.Listen { sid: sid.clone(), raw: std.os.into_raw(move fd), fronted: l.tls_terminated_upstream, tls: l.tls })
 }
 
 /// Reads the rows again, and tells the loop. After every change, and once it is stored.

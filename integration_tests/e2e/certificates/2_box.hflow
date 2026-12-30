@@ -1,0 +1,26 @@
+# One box with the proxy and an authority of its own: Pebble, the test server of Let's Encrypt.
+flow blood_proxy_cert_box "A box with an authority"
+input image: string
+input tag: string
+input network: string
+input box: string
+input repo: string
+input bin: string
+
+old = blood_proxy_e2e_down(boxes=[box], network=network)
+net = hero_system_sal.container.network_create(req={name=network, internal=true, labels={'test': 'blood_proxy'}})
+    label "A network without a way out"
+    after old
+    no retry
+
+here = repo + '/integration_tests/e2e/certificates/'
+pebble = ['pebble', 'ca.pem', 'cert.pem', 'key.pem'].map(p, p + '=' + repo + '/target/pebble/' + p)
+programs = ['hero_proc', 'hero_router'].map(p, p + '=' + bin + '/' + p) + pebble + ['hproxy=' + repo + '/target/hproxy', 'upstream.py=' + repo + '/integration_tests/e2e/both_proxies/upstream.py', 'box.sh=' + here + 'box.sh', 'try.py=' + here + 'try.py', 'pebble.json=' + here + 'pebble.json']
+
+b = blood_proxy_e2e_box(box=box, image=image + ':' + tag, network=network, processors='0-15', programs=programs)
+    after net
+names = blood_proxy_e2e_sh(box=box, user='root', script='bash /opt/hero/bin/box.sh names')
+    after b
+up = blood_proxy_e2e_sh(box=box, script='bash /opt/hero/bin/box.sh start')
+    after names
+output said = up.stdout
