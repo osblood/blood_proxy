@@ -279,6 +279,6 @@ pub fn main() -> u8 {
         let about = about(provide { Inside } { carried() })
         // First the standard commands: none of them opens the rows or makes a file.
         if command_line.standard(about, args) is .Some(code) { return code }
-        if args == ["--server"] { provide { std.sys.Signals.Live, Line, tls.Unaudited } { serve(about) } } else { call(args) }
+        if args == ["--server"] { provide { std.sys.Signals.Live, Line, tls.awslc.Sys, tls.awslc.Live } { serve(about) } } else { call(args) }
     }
 }

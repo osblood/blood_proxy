@@ -30,6 +30,6 @@ It is new, and it is in use: the website [bloodos.twin.tf](https://bloodos.twin.
 | Works | Not yet, or with care |
 |---|---|
 | doors of nine kinds, for http and WebSockets | certificates were tested against Let's Encrypt staging; no production certificate was asked for yet |
-| the same answers as the Rust proxy, on 306 requests | the TLS of Blood is not audited |
+| the same answers as the Rust proxy, on 306 requests | TLS by AWS-LC; the code that connects Blood to it is new and not audited |
 | certificates that come and are renewed by themselves | TLS 1.3 only, and HTTP/1.1 only |
 | pages of a service on another Hero | WebSocket calls to another Hero go as a stranger |

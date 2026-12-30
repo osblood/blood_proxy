@@ -31,4 +31,4 @@
 | a visitor who names no server in TLS | refused | gets the first certificate |
 | certificates of an `https` target | the roots in the program | the roots of the system |
 
-**The TLS of Blood is not audited, and its makers say not to use it in production.** That matters for a listener with certificates and for an `https` door. The way in from a gateway does not use it. Certificates were tested against Let's Encrypt staging; no production certificate was asked for yet.
+**The TLS is AWS-LC, a library in C that is much used. The code of Blood that connects to it is new, and nobody has audited it.** That matters for a listener with certificates and for an `https` door. The way in from a gateway does not use it. Certificates were tested against Let's Encrypt staging; no production certificate was asked for yet.

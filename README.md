@@ -38,7 +38,7 @@ Each open door with a public name gets a certificate of Let's Encrypt, and it is
 The website [bloodos.twin.tf](https://bloodos.twin.tf/) goes through it, with the Rust proxy before it for `https`. What is missing, or needs care:
 
 - **Certificates were tested against Let's Encrypt staging; no production certificate was asked for yet.** The test in this repo uses Pebble, their small test server.
-- **The TLS of Blood is not audited, and its makers say not to use it in production.** It is used by `--certificates` and by doors to an `https` server. Behind a gateway that has the certificate it is not used.
+- **The TLS is AWS-LC, a library in C that is much used. The code of Blood that connects to it is new, and nobody has audited it.** It is used by `--certificates` and by doors to an `https` server. Behind a gateway that has the certificate it is not used.
 - TLS 1.3 and HTTP/1.1 only: no TLS 1.2, no HTTP/2. No certificates for `*.` names.
 - A door to a service on another Hero calls as your router, so visitors see what your router may see there. No test covers it yet. [More](docs/blood_proxy_manual/04_services.md#a-service-of-another-hero).
 - It takes more memory than the Rust one after large files: 79 MB against 33 MB.

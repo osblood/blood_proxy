@@ -30,7 +30,7 @@ A visitor cannot change a door through a door: the proxy passes everybody on as 
 - **A door to another Hero calls as your router.** Its grant there is what visitors get: [A service of another Hero](04_services.md#a-service-of-another-hero).
 - **With `allowed_methods`, list only what everybody may do.**
 - **There is no limit on requests for each visitor**, and no list of addresses to keep out.
-- **The TLS is not audited.** It is used by a listener with certificates and by a door to an `https` server, and not by plain doors or behind a gateway.
+- **The TLS is AWS-LC, and the code that connects Blood to it is not audited.** It is used by a listener with certificates and by a door to an `https` server, and not by plain doors or behind a gateway.
 
 ## What it keeps
 

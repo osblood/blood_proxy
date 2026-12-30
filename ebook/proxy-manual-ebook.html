@@ -804,7 +804,7 @@ html,body{-webkit-font-smoothing:antialiased}
 </tr>
 <tr>
 <td>the same answers as the Rust proxy, on 306 requests</td>
-<td>the TLS of Blood is not audited</td>
+<td>TLS by AWS-LC; the code that connects Blood to it is new and not audited</td>
 </tr>
 <tr>
 <td>certificates that come and are renewed by themselves</td>
@@ -1316,7 +1316,7 @@ html,body{-webkit-font-smoothing:antialiased}
 <h1 id="sec-34">Certificates</h1>
 <p><strong>Open a listener with <code>--certificates</code>, and every public name gets a certificate of Let&#39;s Encrypt, renewed by itself.</strong> There is nothing to configure for each name.</p>
 <blockquote>
-<p><strong>Know this first.</strong> This was tested against Let&#39;s Encrypt staging; no production certificate was asked for yet. And the TLS of Blood is not audited: its makers say not to use it in production. For a site that matters, put a gateway with the certificate before the proxy: <a href="#page-6">recipe</a>.</p>
+<p><strong>Know this first.</strong> This was tested against Let&#39;s Encrypt staging; no production certificate was asked for yet. The TLS is AWS-LC, a library in C that is much used, but the code of Blood that connects to it is new and not audited. For a site that matters, put a gateway with the certificate before the proxy: <a href="#page-6">recipe</a>.</p>
 </blockquote>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NjAgNDMwIiB3aWR0aD0iOTYwIiBoZWlnaHQ9IjQzMCIgZm9udC1mYW1pbHk9InVpLW1vbm9zcGFjZSwgTWVubG8sIENvbnNvbGFzLCAnRGVqYVZ1IFNhbnMgTW9ubycsIG1vbm9zcGFjZSIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJIb3cgYSBuYW1lIGdldHMgaXRzIGNlcnRpZmljYXRlOiBhc2ssIHByb3ZlIG9uIHBvcnQgODAsIGZldGNoLCByZW5ldyI+CjxkZWZzPjxtYXJrZXIgaWQ9InIiIG1hcmtlcldpZHRoPSI5IiBtYXJrZXJIZWlnaHQ9IjgiIHJlZlg9IjgiIHJlZlk9IjQiIG9yaWVudD0iYXV0byI+PHBhdGggZD0iTTAgMEw5IDRMMCA4eiIgZmlsbD0iI2ZmNDI1OCIvPjwvbWFya2VyPjxtYXJrZXIgaWQ9ImQiIG1hcmtlcldpZHRoPSI5IiBtYXJrZXJIZWlnaHQ9IjgiIHJlZlg9IjgiIHJlZlk9IjQiIG9yaWVudD0iYXV0byI+PHBhdGggZD0iTTAgMEw5IDRMMCA4eiIgZmlsbD0iI2M5YzNiYyIvPjwvbWFya2VyPjwvZGVmcz4KPHJlY3Qgd2lkdGg9Ijk2MCIgaGVpZ2h0PSI0MzAiIGZpbGw9IiMwYTBhMGEiLz4KPHJlY3QgeD0iMjAiIHk9IjIwIiB3aWR0aD0iNjgiIGhlaWdodD0iMjQiIGZpbGw9IiNmZjQyNTgiLz4KPHRleHQgeD0iMjgiIHk9IjM3IiBmb250LXNpemU9IjE0IiBmaWxsPSIjMGEwYTBhIiBmb250LXdlaWdodD0iNjAwIj5IUFJPWFk8L3RleHQ+CjxyZWN0IHg9IjYyMCIgeT0iMjAiIHdpZHRoPSIxMjgiIGhlaWdodD0iMjQiIGZpbGw9IiNmZjQyNTgiLz4KPHRleHQgeD0iNjI4IiB5PSIzNyIgZm9udC1zaXplPSIxNCIgZmlsbD0iIzBhMGEwYSIgZm9udC13ZWlnaHQ9IjYwMCI+TEVUJ1MgRU5DUllQVDwvdGV4dD4KPHJlY3QgeD0iMjAiIHk9IjU4IiB3aWR0aD0iMzgwIiBoZWlnaHQ9IjU0IiByeD0iNiIgZmlsbD0iIzE2MTQxMyIgc3Ryb2tlPSIjM2EzNDMxIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSIzNCIgeT0iODQiIGZvbnQtc2l6ZT0iMTUiIGZpbGw9IiNmNGYxZWUiIGZvbnQtd2VpZ2h0PSI2MDAiPkFza3MgZm9yIGJvb2tzLmV4YW1wbGUuY29tPC90ZXh0Pgo8cmVjdCB4PSI2MjAiIHk9IjU4IiB3aWR0aD0iMzIwIiBoZWlnaHQ9IjU0IiByeD0iNiIgZmlsbD0iIzE2MTQxMyIgc3Ryb2tlPSIjM2EzNDMxIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI2MzQiIHk9Ijg0IiBmb250LXNpemU9IjE1IiBmaWxsPSIjZjRmMWVlIiBmb250LXdlaWdodD0iNjAwIj5naXZlcyBhIHdvcmQgdG8gc2hvdzwvdGV4dD4KPHBvbHlsaW5lIHBvaW50cz0iNDAwLDc4IDYxOCw3OCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmY0MjU4IiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjcikiLz4KPHBvbHlsaW5lIHBvaW50cz0iNjIwLDk2IDQwMiw5NiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjYzljM2JjIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjZCkiLz4KPHBvbHlsaW5lIHBvaW50cz0iMjEwLDExMiAyMTAsMTM0IiBmaWxsPSJub25lIiBzdHJva2U9IiNmZjQyNTgiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNyKSIvPgo8cmVjdCB4PSIyMCIgeT0iMTM2IiB3aWR0aD0iMzgwIiBoZWlnaHQ9IjU0IiByeD0iNiIgZmlsbD0iIzE2MTQxMyIgc3Ryb2tlPSIjM2EzNDMxIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSIzNCIgeT0iMTYyIiBmb250LXNpemU9IjE1IiBmaWxsPSIjZjRmMWVlIiBmb250LXdlaWdodD0iNjAwIj5TaG93cyB0aGUgd29yZCBvbiBwb3J0IDgwPC90ZXh0Pgo8cmVjdCB4PSI2MjAiIHk9IjEzNiIgd2lkdGg9IjMyMCIgaGVpZ2h0PSI1NCIgcng9IjYiIGZpbGw9IiMxNjE0MTMiIHN0cm9rZT0iIzNhMzQzMSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iNjM0IiB5PSIxNjIiIGZvbnQtc2l6ZT0iMTUiIGZpbGw9IiNmNGYxZWUiIGZvbnQtd2VpZ2h0PSI2MDAiPmxvb2tzIHRoZXJlLCBmcm9tIG91dHNpZGU8L3RleHQ+Cjxwb2x5bGluZSBwb2ludHM9IjYyMCwxNjMgNDAyLDE2MyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjYzljM2JjIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjZCkiLz4KPHBvbHlsaW5lIHBvaW50cz0iMjEwLDE5MCAyMTAsMjEyIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZjQyNTgiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNyKSIvPgo8cmVjdCB4PSIyMCIgeT0iMjE0IiB3aWR0aD0iMzgwIiBoZWlnaHQ9IjU0IiByeD0iNiIgZmlsbD0iIzE2MTQxMyIgc3Ryb2tlPSIjM2EzNDMxIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSIzNCIgeT0iMjQwIiBmb250LXNpemU9IjE1IiBmaWxsPSIjZjRmMWVlIiBmb250LXdlaWdodD0iNjAwIj5TZW5kcyB0aGUgcHVibGljIGhhbGYgb2YgdGhlIGtleTwvdGV4dD4KPHJlY3QgeD0iNjIwIiB5PSIyMTQiIHdpZHRoPSIzMjAiIGhlaWdodD0iNTQiIHJ4PSI2IiBmaWxsPSIjMTYxNDEzIiBzdHJva2U9IiMzYTM0MzEiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjYzNCIgeT0iMjQwIiBmb250LXNpemU9IjE1IiBmaWxsPSIjZjRmMWVlIiBmb250LXdlaWdodD0iNjAwIj5zaWducyB0aGUgY2VydGlmaWNhdGU8L3RleHQ+Cjxwb2x5bGluZSBwb2ludHM9IjQwMCwyMzQgNjE4LDIzNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmY0MjU4IiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjcikiLz4KPHBvbHlsaW5lIHBvaW50cz0iNjIwLDI1MiA0MDIsMjUyIiBmaWxsPSJub25lIiBzdHJva2U9IiNjOWMzYmMiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNkKSIvPgo8cG9seWxpbmUgcG9pbnRzPSIyMTAsMjY4IDIxMCwyOTAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmNDI1OCIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI3IpIi8+CjxyZWN0IHg9IjIwIiB5PSIyOTIiIHdpZHRoPSIzODAiIGhlaWdodD0iNTQiIHJ4PSI2IiBmaWxsPSIjMTYxNDEzIiBzdHJva2U9IiNmZjQyNTgiIHN0cm9rZS13aWR0aD0iMiIvPgo8dGV4dCB4PSIzNCIgeT0iMzE4IiBmb250LXNpemU9IjE1IiBmaWxsPSIjZjRmMWVlIiBmb250LXdlaWdodD0iNjAwIj5LZWVwcyBpdCwgYW5kIHVzZXMgaXQgb24gcG9ydCA0NDM8L3RleHQ+CjxyZWN0IHg9IjYyMCIgeT0iMjkyIiB3aWR0aD0iMzIwIiBoZWlnaHQ9IjU0IiByeD0iNiIgZmlsbD0iIzE2MTQxMyIgc3Ryb2tlPSIjM2EzNDMxIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI2MzQiIHk9IjMxOCIgZm9udC1zaXplPSIxNSIgZmlsbD0iI2Y0ZjFlZSIgZm9udC13ZWlnaHQ9IjYwMCI+aXMgbm90IG5lZWRlZCBhbnkgbW9yZTwvdGV4dD4KPHRleHQgeD0iMjAiIHk9IjM5OCIgZm9udC1zaXplPSIxNCIgZmlsbD0iI2M5YzNiYyI+V2hlbiBhIHRoaXJkIG9mIGl0cyB0aW1lIGlzIGxlZnQsIGFsbCBvZiB0aGlzIGFnYWluLiBJZiB0aGF0IGZhaWxzLCB0aGUgb2xkIG9uZSBzdGF5cyBpbiB1c2UuPC90ZXh0Pgo8L3N2Zz4K" alt="How a name gets its certificate" /></p>
 <h2 id="sec-35">Turn it on</h2>
@@ -1434,7 +1434,7 @@ html,body{-webkit-font-smoothing:antialiased}
 <li><strong>A door to another Hero calls as your router.</strong> Its grant there is what visitors get: <a href="#sec-20">A service of another Hero</a>.</li>
 <li><strong>With <code>allowed_methods</code>, list only what everybody may do.</strong></li>
 <li><strong>There is no limit on requests for each visitor</strong>, and no list of addresses to keep out.</li>
-<li><strong>The TLS is not audited.</strong> It is used by a listener with certificates and by a door to an <code>https</code> server, and not by plain doors or behind a gateway.</li>
+<li><strong>The TLS is AWS-LC, and the code that connects Blood to it is not audited.</strong> It is used by a listener with certificates and by a door to an <code>https</code> server, and not by plain doors or behind a gateway.</li>
 </ul>
 <h2 id="sec-46">What it keeps</h2>
 <p>It writes a line for each answer of 400 and above, without what comes after <code>?</code>, and at most 50 lines a second. It sets no cookies. The keys of certificates are files that only this user can read.</p>
@@ -1712,7 +1712,7 @@ html,body{-webkit-font-smoothing:antialiased}
 </tr>
 </tbody>
 </table></div>
-<p><strong>The TLS of Blood is not audited, and its makers say not to use it in production.</strong> That matters for a listener with certificates and for an <code>https</code> door. The way in from a gateway does not use it. Certificates were tested against Let&#39;s Encrypt staging; no production certificate was asked for yet.</p>
+<p><strong>The TLS is AWS-LC, a library in C that is much used. The code of Blood that connects to it is new, and nobody has audited it.</strong> That matters for a listener with certificates and for an <code>https</code> door. The way in from a gateway does not use it. Certificates were tested against Let&#39;s Encrypt staging; no production certificate was asked for yet.</p>
 
 </section>
 <section class="doc-page" id="page-11" data-title="Measured">
@@ -1963,7 +1963,7 @@ html,body{-webkit-font-smoothing:antialiased}
 <h1 id="sec-61">Licence</h1>
 <p><strong>The proxy is free software under the Apache License 2.0.</strong> You may use, change and share it, also in a product, when you keep the notices. Copyright 2026 Incubaid NV, Belgium.</p>
 <h2 id="sec-62">What is inside from others</h2>
-<p>The program is one file, and the compiler puts parts of Blood in it: the standard library, SQL, HTTP and TLS. These are made by Anomaly, under the MIT License. Some parts of Blood come from other projects:</p>
+<p>The program is one file, and the compiler puts parts of Blood in it: the standard library, SQL and HTTP. These are made by Anomaly, under the MIT License. Some parts of Blood come from other projects:</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -1995,7 +1995,7 @@ html,body{-webkit-font-smoothing:antialiased}
 </tr>
 </tbody>
 </table></div>
-<p><strong>The TLS and the cryptography are written in Blood</strong> by Anomaly, and are MIT too. There is no OpenSSL, BoringSSL or mbedTLS in the program. The database is not the C code of SQLite either, but an engine in Blood that reads and writes the same files.</p>
+<p><strong>The TLS is AWS-LC</strong>, a library in C by Amazon, under the Apache License 2.0 and the ISC License, with parts of OpenSSL and BoringSSL. It is in the program itself; nothing of it is taken from the system. The other cryptography, such as reading the keys and signing for Let&#39;s Encrypt, is written in Blood by Anomaly, and is MIT. The database is not the C code of SQLite either, but an engine in Blood that reads and writes the same files.</p>
 <p>All of these go together with Apache 2.0. Their texts are in <code>THIRD_PARTY.md</code> in the repo. <strong>Who passes the program on, passes that file on too.</strong></p>
 <p>Pebble, which the certificate test uses, is fetched when the test runs. It is not in the repo or in the program.</p>
 <p>The source is at <a href="https://forge.ourworld.tf/blood_code/blood_proxy" target="_blank" rel="noopener noreferrer">forge.ourworld.tf/blood_code/blood_proxy</a>.</p>

@@ -2,7 +2,7 @@
 
 **Open a listener with `--certificates`, and every public name gets a certificate of Let's Encrypt, renewed by itself.** There is nothing to configure for each name.
 
-> **Know this first.** This was tested against Let's Encrypt staging; no production certificate was asked for yet. And the TLS of Blood is not audited: its makers say not to use it in production. For a site that matters, put a gateway with the certificate before the proxy: [recipe](06_recipes.md).
+> **Know this first.** This was tested against Let's Encrypt staging; no production certificate was asked for yet. The TLS is AWS-LC, a library in C that is much used, but the code of Blood that connects to it is new and not audited. For a site that matters, put a gateway with the certificate before the proxy: [recipe](06_recipes.md).
 
 ![How a name gets its certificate](svg/03_certificate.svg)
 
