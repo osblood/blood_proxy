@@ -1,0 +1,501 @@
+/// What becomes of a request: the whole way from its head to where it goes, with nothing opened and nothing asked.
+/// So every rule about who may pass is here, and can be tried without a socket.
+namespace proxy
+
+/// What the proxy knows when a request comes. The rows as they are now: `relay` gets a new one when they change.
+pub struct World {
+    /// In the order of [[in_order]].
+    pub doors: Vec<proxy.proxy.DomainRoute> = [],
+    pub stopped: Vec<str> = [],
+    /// Peers whose word about the visitor is believed.
+    pub trusted: Vec<std.sys.IpAddr> = [],
+    /// `$PATH_SOCKETS`.
+    pub sockets: str,
+    /// The OpenRPC document of the domain `proxy`.
+    pub openrpc: str = "{}",
+}
+
+/// Who asks, from the connection.
+pub struct Visitor {
+    pub peer: std.sys.IpAddr,
+    /// The listener is behind a front that holds the certificate.
+    pub fronted: bool = false,
+}
+
+pub struct Ask {
+    pub method: str,
+    /// As sent, with its query.
+    pub target: Vec<u8>,
+    pub headers: Vec<Header>,
+}
+
+pub enum Place { Unix { path: str }, Tcp { host: str, port: u16, tls: bool }, Work { job: Job } }
+
+/// What a worker does, for it may have to wait.
+pub enum Job {
+    Files { root: str, path: str, browse: bool },
+    Http { hero: str, name: str, path: str },
+    Calls { hero: str, name: str, allowed: str },
+    Vfs { hero: str, name: str, path: str, prefix: str },
+    /// The services with this surface: the page of a door that has no page of its own.
+    Index { door: str, surface: str, link: str, status: u16 },
+    Home,
+}
+
+/// What must be known of the body before a byte of it goes on.
+pub struct Check { pub destination: bool = false, pub allowed: str = "", pub name: str = "", pub rest: Vec<str> = [] }
+
+pub struct Go {
+    pub to: Place,
+    pub method: str,
+    pub path: str,
+    pub query: Option<str>,
+    /// All of them, but what is of the connection.
+    pub headers: Vec<Header>,
+    pub check: Option<Check> = .None,
+    pub upgrade: bool = false,
+    /// For the page when it fails.
+    pub door: Option<proxy.proxy.DomainRoute> = .None,
+    /// Set on the answer: of the door, and for its callers from another page.
+    pub edge: Vec<Header> = [],
+    pub cors: Option<str> = .None,
+}
+
+pub enum Step { Say { reply: Reply }, Pass { go: Go } }
+
+pub fn header_of(all: Vec<Header>, name: str) -> Option<str> {
+    for h in all { if h.name == name { return .Some(h.value.clone()) } }
+    .None
+}
+
+pub fn has_word(value: str, word: str) -> bool {
+    for w in value.split(",") { if std.text.trim(w).lower() == word { return true } }
+    false
+}
+
+pub fn wants_page(all: Vec<Header>) -> bool { (header_of(all, "accept") ?? "").contains("text/html") }
+
+pub fn is_websocket(all: Vec<Header>) -> bool { has_word(header_of(all, "connection") ?? "", "upgrade") && has_word(header_of(all, "upgrade") ?? "", "websocket") }
+
+priv const OF_THE_CONNECTION: [str; 11] = ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "content-length", "expect"]
+
+/// Without what belongs to one connection, and what its `Connection` header names.
+pub fn end_to_end(all: Vec<Header>) -> Vec<Header> {
+    let named = ""
+    for h in all { if h.name == "connection" { named.push(h.value); named.push(",") } }
+    [h.clone() for h in all if !is_one_of(OF_THE_CONNECTION, h.name) && !has_word(named, h.name)]
+}
+
+/// What only the proxy may say. `x-vid` and `x-hero-lang` are the visitor's own.
+priv fn is_ours(name: str) -> bool {
+    if name == "x-hero-lang" || name == "x-vid" { return false }
+    // A program behind us may read `_` as `-`.
+    let n = name.replace("_", "-")
+    n.starts_with("x-proxy-") || n.starts_with("x-hero-") || n.starts_with("x-forwarded-") || n == "x-real-ip" || n == "x-vid"
+}
+
+pub fn set(mut all: Vec<Header>, name: str, value: str) {
+    let rest = [h.clone() for h in all if h.name != name]
+    rest.push(head(name, value))
+    all = rest
+}
+
+priv fn is_trusted(w: World, ip: std.sys.IpAddr) -> bool {
+    for t in w.trusted { if plain_ip(t) == plain_ip(ip) { return true } }
+    false
+}
+
+/// Who came, and how. Only a front that we know may say it is another than its own address.
+priv struct Came { priv ip: std.sys.IpAddr, priv secure: bool, priv clear: bool }
+
+priv fn came(w: World, v: Visitor, headers: Vec<Header>) -> Came {
+    let ip = plain_ip(v.peer)
+    let believed = is_trusted(w, v.peer)
+    if believed {
+        let last = ""
+        for h in headers { if h.name == "x-forwarded-for" { last = h.value.clone() } }
+        let parts = last.split(",")
+        if read_ip(parts[parts.len() - 1]) is .Some(x) { ip = x }
+    }
+    let said = if believed || v.fronted { std.text.trim(header_of(headers, "x-forwarded-proto") ?? "").lower() } else { "" }
+    let secure = said == "https" || v.fronted && said.is_empty()
+    // On this machine and over Mycelium nobody listens in.
+    let safe = !v.fronted && !believed && (is_loopback(v.peer) || is_overlay(v.peer))
+    Came { ip, secure, clear: !secure && !safe }
+}
+
+priv fn say(reply: Reply) -> Step { .Say { reply: reply.clone() } }
+
+priv fn with_cors(r: Reply, origin: Option<str>) -> Reply {
+    let out = r.clone()
+    for h in cors_headers(origin) { out.headers.push(h.clone()) }
+    out
+}
+
+pub fn cors_headers(origin: Option<str>) -> Vec<Header> {
+    let .Some(o) = origin else { return [] }
+    [head("access-control-allow-origin", o), head("vary", "origin"), head("access-control-expose-headers", "x-hero-error")]
+}
+
+/// The doors to name on a page.
+pub fn shown_doors(w: World) -> Vec<proxy.proxy.DomainRoute> { [d.clone() for d in w.doors if d.enabled && d.target_type == .RouterUi] }
+
+/// These are the proxy's own, on each name but one that is a web server of its own.
+priv const OWN_PATHS: [str; 6] = ["/health", "/health.json", "/_ping", "/.well-known/heroservice.json", "/.well-known/hero/doors.json", "/openrpc.json"]
+
+priv fn has_own_paths(w: World, host: str) -> bool {
+    if is_local_name(host) { return false }
+    let name = host_name(host)
+    for d in w.doors {
+        if d.enabled && d.domain != "*" && (door_name(d.domain) == name || d.domain.starts_with("*.") && name.ends_with(d.domain[1..d.domain.len()])) && (d.target_type == .Http || d.target_type == .Https || d.target_type == .HttpRpc || d.target_type == .Vfs) { return true }
+    }
+    false
+}
+
+pub fn decide(w: World, v: Visitor, a: Ask) -> Step {
+    let cut = a.target.len()
+    for i in 0..a.target.len() { if a.target[i] == 63 { cut = i; break } }
+    let .Some(path) = canonical(a.target.view_of()[0..cut]) else { return say(plain(400, "Bad request path")) }
+    let query: Option<str> = .None
+    if cut < a.target.len() {
+        for b in a.target.view_of()[cut..a.target.len()] { if b <= 32 || b == 127 { return say(plain(400, "Bad request path")) } }
+        query = .Some(std.text.from_utf8(a.target.slice(cut + 1, a.target.len())) ?? "")
+    }
+    // Two names in one request: a front and we could each read another one.
+    let hosts = [h.value.clone() for h in a.headers if h.name == "host"]
+    if hosts.len() > 1 { return say(plain(400, "Bad request")) }
+    let host = if hosts.is_empty() { "" } else { hosts[0].clone() }
+    let html = wants_page(a.headers)
+    let c = came(w, v, a.headers)
+    let near = is_loopback(v.peer) && !v.fronted && !is_trusted(w, v.peer)
+    let door = door_for(w.doors, host, path)
+
+    if is_one_of(OWN_PATHS, path) && !has_own_paths(w, host) && (a.method == "GET" || a.method == "HEAD") {
+        if path == "/health" || path == "/health.json" || path == "/_ping" { return own_path(w, path) }
+        if path == "/.well-known/hero/doors.json" { return if near { own_path(w, path) } else { say(empty(404)) } }
+        if door is .Some(d) {
+            if d.auth_mode == .Deny { return say(empty(404)) }
+            if d.auth_mode != .None { return say(old_sign_in()) }
+        } else if !near { return say(far_away(host, html)) }
+        return own_path(w, path)
+    }
+    // `x.localhost` from elsewhere is somebody who writes any name in a header.
+    if means_here(host) && !is_loopback(c.ip) { return say(far_away(host, html)) }
+
+    let headers = [h.clone() for h in end_to_end(a.headers) if !is_ours(h.name)]
+    let go = Go { to: .Unix { path: socket_path(w.sockets, ROUTER) }, method: a.method.clone(), path, query, headers, upgrade: is_websocket(a.headers) }
+    if door is .Some(d) { return at_door(w, d, c, host, html, go) }
+    if is_local_name(host) { return say(trouble(unknown_host(host), html, .None, if html { shown_doors(w) } else { [] })) }
+    // No door: the router, for who is on this machine or came over Mycelium. Everybody else came to a name we do not have.
+    if !near && !(is_overlay(v.peer) && !v.fronted) { return say(far_away(host, html)) }
+    if go.path == "/" && near { return .Pass { go: Go { to: .Work { job: .Home }, ..go } } }
+    if go.path.starts_with("/.") { return say(empty(404)) }
+    if two_vaults(go.headers) { return say(plain(400, "conflicting context headers")) }
+    if is_stopped(w, first_service(go.path)) is .Some(name) { return say(trouble(stopped(name), html, .None, [])) }
+    set(mut go.headers, "x-hero-person", "")
+    .Pass { go }
+}
+
+/// Says nothing of what is here.
+priv fn far_away(host: str, html: bool) -> Reply { trouble(Trouble { hints: [], ..unknown_host(host) }, html, .None, []) }
+
+priv fn old_sign_in() -> Reply {
+    plain(403, "This address uses a sign-in method hero_proxy no longer offers. Its door must be changed to none (open) or deny (closed); sign-in now happens in the guest flow or the navigator.")
+}
+
+priv fn own_path(w: World, path: str) -> Step {
+    match path {
+        "/.well-known/hero/doors.json" => {
+            let all = [DoorLine { domain: d.domain.clone(), path: (d.strip_prefix ?? "").clone(), rewrite: word(d.rewrite ?? .Mount) } for d in shown_doors(w)]
+            let r = json(200, std.json.encode(DoorLines { doors: all }))
+            r.headers.push(head("cache-control", "max-age=30"))
+            say(r)
+        },
+        "/.well-known/heroservice.json" => say(json(200, "{\"protocol\":\"openrpc\",\"name\":\"hero_proxy\",\"title\":\"Hero Proxy\",\"version\":\"$VERSION\",\"description\":\"The web entrance of a Hero\",\"socket\":\"rpc_bin\"}")),
+        "/openrpc.json" => say(json(200, w.openrpc)),
+        "/_ping" => say(json(200, "{\"status\":\"pong\",\"service\":\"hero_proxy\",\"version\":\"$VERSION\"}")),
+        _ => say(json(200, "{\"status\":\"ok\",\"service\":\"hero_proxy\",\"version\":\"$VERSION\"}")),
+    }
+}
+
+@derive(std.Json)
+pub struct DoorLine { pub domain: str, pub path: str, pub rewrite: str }
+@derive(std.Json)
+pub struct DoorLines { pub doors: Vec<DoorLine> }
+
+priv fn two_vaults(all: Vec<Header>) -> bool {
+    let n: u64 = 0
+    for h in all { if h.name == "x-vid" { n += 1 } }
+    n > 1
+}
+
+/// The service in a path of the router: with its node, or without as people type it.
+priv fn first_service(path: str) -> str { if node_in(path) == LOCAL { service_in(path) } else { node_in(path) } }
+
+priv fn is_stopped(w: World, name: str) -> Option<str> {
+    if !name.is_empty() && !name.starts_with("hero_proxy") && w.stopped.contains(name) { .Some(name.clone()) } else { .None }
+}
+
+/// Pages of our own names may call the api door, and no other page may.
+priv fn cors_origin(w: World, headers: Vec<Header>) -> Option<str> {
+    let .Some(o) = header_of(headers, "origin") else { return .None }
+    let .Some(.Tcp { host, .. }) = read_url(o) else { return .None }
+    let name = door_name(host)
+    if name == "localhost" || name.ends_with(".localhost") { return .Some(o) }
+    for d in w.doors {
+        let n = door_name(d.domain)
+        if d.enabled && (n == name || n.starts_with("*.") && name.ends_with(n[1..n.len()])) { return .Some(o) }
+    }
+    .None
+}
+
+/// Where the same page is with https.
+priv fn https_place(host: str, go: Go) -> Option<str> {
+    let h = std.text.trim(host)
+    let end = if h.starts_with("[") { (h.find("]") catch { _ => return .None }) + 1 } else { h.find(":") ?? h.len() }
+    if end == 0 { return .None }
+    for b in std.bytes.of_str(h[0..end]) {
+        if !(b >= 48 && b <= 58 || b >= 65 && b <= 91 || b == 93 || b >= 97 && b <= 122 || b == 45 || b == 46) { return .None }
+    }
+    .Some("https://${h[0..end]}${with_query(go.path, go.query)}")
+}
+
+pub fn with_query(path: str, query: Option<str>) -> str { if query is .Some(q) { "$path?$q" } else { path.clone() } }
+
+priv fn at_door(w: World, d: proxy.proxy.DomainRoute, c: Came, host: str, html: bool, given: Go) -> Step {
+    let go = given.clone()
+    if d.https_redirect && c.clear && https_place(host, go) is .Some(to) { return say(moved(308, to)) }
+    let api = d.target_type == .RouterUi && d.rewrite is .Some(.Api)
+    let cors: Option<str> = if api { cors_origin(w, go.headers) } else { .None }
+    if api && go.method == "OPTIONS" && header_of(go.headers, "access-control-request-method") is .Some(_) {
+        let r = empty(204)
+        if cors is .Some(o) {
+            r.headers = [head("access-control-allow-origin", o), head("vary", "origin"), head("access-control-allow-methods", "GET, POST, OPTIONS"), head("access-control-allow-headers", "content-type, x-vid, x-hero-lang"), head("access-control-max-age", "600")]
+        }
+        return say(r)
+    }
+    if d.auth_mode == .Deny { return say(empty(404)) }
+    if d.auth_mode != .None { return say(old_sign_in()) }
+    // A row from before the rule, or written past us.
+    if open_to_all(d) is .Some(_) { return say(empty(404)) }
+    if prefix_of(d) == GUEST && !is_guest(go.path) { return say(empty(404)) }
+    if d.context is .Some(vault) { set(mut go.headers, "x-vid", "$vault") } else if two_vaults(go.headers) { return say(with_cors(plain(400, "conflicting context headers"), cors)) }
+    // Whoever it is, for the services it is nobody they know. The router alone says who somebody is.
+    set(mut go.headers, "x-hero-person", "")
+    let edge = read_headers(d.response_headers ?? "") catch { _ => [] }
+    if go.path == "/" && d.home_path is .Some(home) && home != "/" {
+        let root = home.starts_with("/?") || home.starts_with("/#")
+        if !root || go.query is .None {
+            let r = moved(303, if go.query is .Some(q) { "$home?$q" } else { home })
+            return say(Reply { headers: joined(r.headers, edge), ..r.clone() })
+        }
+    }
+    if d.target_type == .Redirect {
+        let r = moved(303, d.target)
+        return say(Reply { headers: joined(r.headers, edge), ..r.clone() })
+    }
+    go.door = .Some(d.clone())
+    go.edge = edge
+    go.cors = cors
+    let strip = d.strip_prefix ?? ""
+    match d.target_type {
+        .RouterUi => return through_router(w, d, html, go),
+        .Socket => {
+            if !strip.is_empty() { set(mut go.headers, "x-forwarded-prefix", strip); go.path = without(go.path, strip) }
+            let name = if is_router(d.target_type, d.target) { first_service(go.path) } else { let p = d.target.split("/"); if p.len() > 1 { p[p.len() - 2].replace("unix:", "") } else { "" } }
+            if is_stopped(w, name) is .Some(n) { return say(trouble(stopped(n), html, .Some(d.clone()), [])) }
+            go.to = .Unix { path: socket_path(w.sockets, d.target) }
+        },
+        .Http | .Https | .Mycelium => {
+            let to = if d.target_type == .Mycelium { read_overlay(d.target) } else { read_url(d.target) }
+            let .Some(.Tcp { host: there, port, tls }) = to else { return say(trouble(target_down(service_of_door(d)), html, .Some(d.clone()), [])) }
+            if is_router(d.target_type, d.target) && is_stopped(w, first_service(without(go.path, strip))) is .Some(n) { return say(trouble(stopped(n), html, .Some(d.clone()), [])) }
+            go.path = joined_path(d, without(go.path, strip))
+            if d.target_type != .Mycelium {
+                set(mut go.headers, "x-forwarded-for", c.ip.text())
+                set(mut go.headers, "x-forwarded-proto", if c.secure { "https" } else { "http" })
+                set(mut go.headers, "x-forwarded-host", host)
+            }
+            set(mut go.headers, "host", place_text(there, port, tls))
+            go.to = .Tcp { host: there, port, tls }
+        },
+        .Dir => {
+            go.upgrade = false
+            go.to = .Work { job: .Files { root: d.target.clone(), path: without(go.path, strip), browse: d.browse } }
+        },
+        .HttpRpc | .Vfs => {
+            let .Some((hero, name)) = read_service(d.target) else { return say(trouble(target_down(service_of_door(d)), html, .Some(d.clone()), [])) }
+            if hero == LOCAL && is_stopped(w, name) is .Some(n) { return say(trouble(stopped(n), html, .Some(d.clone()), [])) }
+            let path = without(go.path, strip)
+            go.to = .Work { job:
+                if d.target_type == .Vfs { .Vfs { hero, name, path, prefix: no_slash(strip) } }
+                else if go.upgrade && d.allowed_methods is .Some(allowed) { .Calls { hero, name, allowed: allowed.clone() } }
+                else { .Http { hero, name, path } }
+            }
+            if !(go.to is .Work { job: .Calls { .. } }) { go.upgrade = false }
+        },
+        .Redirect => (),
+    }
+    .Pass { go }
+}
+
+priv fn joined(a: Vec<Header>, b: Vec<Header>) -> Vec<Header> {
+    let out = a.clone()
+    for h in b { set(mut out, h.name, h.value) }
+    out
+}
+
+/// The path in the URL of a door goes before that of the request.
+priv fn joined_path(d: proxy.proxy.DomainRoute, path: str) -> str {
+    if d.target_type == .Mycelium { return path.clone() }
+    let rest = d.target[(d.target.find("://") ?? 0) + 3..d.target.len()]
+    let from = rest.find("/") catch { _ => return path.clone() }
+    let base = rest[from..rest.len()]
+    let end = base.find("?") ?? base.len()
+    "${no_slash(base[0..end])}$path"
+}
+
+priv fn place_text(host: str, port: u16, tls: bool) -> str {
+    let h = if host.contains(":") { "[$host]" } else { host.clone() }
+    if port == (if tls { 443 } else { 80 }) { h } else { "$h:$port" }
+}
+
+priv fn through_router(w: World, d: proxy.proxy.DomainRoute, html: bool, given: Go) -> Step {
+    let go = given.clone()
+    let shape = shape_of(d)
+    let api = d.rewrite is .Some(.Api)
+    let index = Job.Index { door: d.domain.clone(), surface: "api", link: "/api", status: 200 }
+    if shape is .Insert { segment } && go.path == "/" { return .Pass { go: Go { to: .Work { job: .Index { door: d.domain.clone(), surface: segment.clone(), link: "", status: 200 } }, upgrade: false, ..go } } }
+    if api && go.path == "/" { return .Pass { go: Go { to: .Work { job: index }, upgrade: false, ..go } } }
+    if api && !is_api(go.path) {
+        if html { return .Pass { go: Go { to: .Work { job: .Index { door: d.domain.clone(), surface: "api", link: "/api", status: 404 } }, upgrade: false, ..go } } }
+        return say(with_cors(trouble(not_api(go.path), false, .None, []), go.cors))
+    }
+    let r = rewrite(go.path, shape)
+    go.path = r.path.clone()
+    if r.prefix is .Some(p) { set(mut go.headers, "x-forwarded-prefix", p) }
+    let name = addressed(shape, go.path)
+    if d.allowed_services is .Some(allowed) {
+        if name.is_empty() || name != mounted(shape) && !has_entry(allowed, name) {
+            let t = if html { "" } else { name }
+            return say(with_cors(if html { trouble(not_allowed(t), true, .None, []) } else { trouble(not_allowed(t), false, .None, []) }, go.cors))
+        }
+        // A door for some services is not a way to those of another Hero.
+        if !stays_here(shape, go.path) { return say(with_cors(call_refused(ELSEWHERE), go.cors)) }
+        if go.method == "POST" && is_call(go.path) { go.check = .Some(Check { destination: true }) }
+    }
+    if d.allowed_methods is .Some(allowed) {
+        match gate(allowed, go.path) {
+            .Shut { why } => return say(with_cors(call_refused(why), go.cors)),
+            .Open => (),
+            .Look { name, rest } => if go.method != "OPTIONS" {
+                go.check = .Some(Check { destination: go.check is .Some(_), allowed: allowed.clone(), name, rest })
+            },
+        }
+    }
+    if is_stopped(w, name) is .Some(n) { return say(with_cors(trouble(stopped(n), html, .Some(d.clone()), []), go.cors)) }
+    .Pass { go }
+}
+
+/// Exact, and not as in [[has_word]]: names of services differ by their capitals.
+priv fn has_entry(list: str, name: str) -> bool {
+    for x in list.split(",") { if std.text.trim(x) == name { return true } }
+    false
+}
+
+pub const ELSEWHERE: str = "this door does not forward calls to another Hero"
+
+priv fn is_call(path: str) -> bool {
+    let last = ""
+    for s in path.lower().split("/") {
+        if s == "api" { return true }
+        if !s.is_empty() { last = s.clone() }
+    }
+    last == "rpc"
+}
+
+// ── only some methods ───────────────────────────────────────────────────────
+
+pub enum Gate { Shut { why: str }, Open, Look { name: str, rest: Vec<str> } }
+
+/// Whether a path may pass a door with `allowed_methods`, or its body has to be looked at first.
+pub fn gate(allowed: str, path: str) -> Gate {
+    let shut = Gate.Shut { why: "$path is not served here" }
+    if path.contains("%") || path.contains("\\") { return shut }
+    let s = segments(path)
+    if s.len() > 1 && s[s.len() - 1].is_empty() { let _ = s.pop() ?? "" }
+    if s.len() < 2 || s[0].lower() != LOCAL { return shut }
+    for x in s { if x.is_empty() || x == "." || x == ".." { return shut } }
+    let known = false
+    for e in allowed.split(",") { let p = std.text.trim(e).split("."); if p[0] == s[1] { known = true } }
+    if !known { return shut }
+    if s.len() == 2 { return .Open }
+    match s[2].lower() {
+        "api" => .Look { name: s[1].clone(), rest: s.slice(3, s.len()) },
+        "mcp" | "admin" | "web" | "rpc" => shut,
+        _ => .Open,
+    }
+}
+
+pub fn listed(allowed: str, name: str, domain: Option<str>, method: Option<str>) -> bool {
+    for e in allowed.split(",") {
+        let p = std.text.trim(e).split(".")
+        if p.len() != 3 || p[0] != name { continue }
+        if domain is .Some(d) && p[1] != d { continue }
+        if method is .Some(m) && p[2] != "*" && p[2] != m { continue }
+        return true
+    }
+    false
+}
+
+/// The calls in a body: one, or a list of them.
+priv fn calls_in(body: str) -> Vec<std.json.Value> {
+    let v: Option<std.json.Value> = try std.json.Value.parse(body)
+    match v { .Some(.List { items }) => [x.clone() for x in items.view_of()], .Some(one) => [one.clone()], .None => [] }
+}
+
+/// The methods that a body calls. None: it is no call.
+pub fn methods_in(body: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for c in calls_in(body) {
+        let .Object { keys, values } = c else { return .None }
+        let name: Option<str> = .None
+        for i in 0..keys.len() {
+            if keys[i] != "method" { continue }
+            // Twice the same key: who reads it after us may take the other one.
+            if name is .Some(_) { return .None }
+            let .Str { value } = values[i] else { return .None }
+            name = .Some(value.clone())
+        }
+        let .Some(m) = name else { return .None }
+        if m.is_empty() { return .None }
+        out.push(m)
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+/// Why a body may not pass, if so.
+pub fn refused(c: Check, body: str) -> Option<str> {
+    if c.destination {
+        for x in calls_in(body) { if x.get_first_view("destination") is .Some(_) { return .Some(ELSEWHERE) } }
+    }
+    if c.name.is_empty() { return .None }
+    let name = c.name
+    let path = std.text.join(c.rest, "/")
+    if c.rest.len() == 1 && (path == "domains.json" || path == "intent.json") && listed(c.allowed, name, .None, .None) { return .None }
+    if c.rest.len() == 2 {
+        let domain = c.rest[0]
+        match c.rest[1] {
+            "openrpc.json" => if listed(c.allowed, name, .Some(domain.clone()), .None) { return .None },
+            // A stream says which method it is in its answer only: so all of them, or none.
+            "events" => if listed(c.allowed, name, .Some(domain.clone()), .Some("*")) { return .None },
+            "rpc" => {
+                let .Some(all) = methods_in(body) else { return .Some("$name.$domain: the body is not a JSON-RPC call") }
+                for m in all { if !listed(c.allowed, name, .Some(domain.clone()), .Some(m.clone())) { return .Some("$name.$domain.$m is not served here") } }
+                return .None
+            },
+            _ => (),
+        }
+    }
+    .Some("/$name/api/$path is not served here")
+}

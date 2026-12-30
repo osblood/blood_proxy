@@ -1,0 +1,140 @@
+namespace proxy
+
+priv fn ip(s: str) -> std.sys.IpAddr { read_ip(s) ?? .V4(std.sys.Ipv4Addr { addr: 0 }) }
+
+priv const FAR: str = "203.0.113.9"
+priv const HERE: str = "127.0.0.1"
+priv const OVERLAY: str = "4a6:4001:b1a6:a680:8574:423e:2526:23e7"
+
+priv fn world(doors: Vec<proxy.proxy.DomainRoute>) -> World { World { doors: in_order(doors), sockets: "/s" } }
+
+priv fn asks(w: World, r#from: str, host: str, target: str, more: Vec<Header>) -> Step {
+    let headers: Vec<Header> = [head("host", host)]
+    for h in more { headers.push(h.clone()) }
+    decide(w, Visitor { peer: ip(r#from) }, Ask { method: "GET", target: std.bytes.of_str(target), headers })
+}
+
+priv fn status(s: Step) -> u64 { match s { .Say { reply } => reply.status.to_u64(), .Pass { .. } => 0 } }
+
+priv fn reply(s: Step) -> Reply { match s { .Say { reply } => reply.clone(), .Pass { .. } => Reply { status: 0 } } }
+
+/// What goes on. Fails the test when nothing does.
+priv fn passed(s: Step) -> Go { match s { .Pass { go } => go.clone(), .Say { reply } => { assert reply.status == 0; Go { to: .Unix { path: "" }, method: "", path: "", query: .None, headers: [] } } } }
+
+priv fn is_at(g: Go, path: str) -> bool { g.to is .Unix { path: p } && p == path }
+
+test "nobody can say who they are" {
+    let w = world([a_door("a.example.com", .Socket, "hero_x/web.sock")])
+    let g = passed(asks(w, FAR, "a.example.com", "/x?y=1", [head("x-hero-person", "admin"), head("x-hero-relay-seal", "1"), head("x-forwarded-for", "127.0.0.1"), head("x-real-ip", "::1"), head("x-proxy-user", "a"), head("x_hero_person", "admin"), head("x-hero-lang", "nl"), head("x-vid", "7"), head("cookie", "c")]))
+    assert is_at(g, "/s/local/hero_x/web.sock") && g.path == "/x" && (g.query ?? "") == "y=1"
+    let names = [h.name.clone() for h in g.headers]
+    assert names == ["host", "x-hero-lang", "x-vid", "cookie", "x-hero-person"]
+    assert (header_of(g.headers, "x-hero-person") ?? "none").is_empty()
+}
+
+test "headers of the connection stay here" {
+    let w = world([a_door("a.example.com", .Socket, "hero_x/web.sock")])
+    let g = passed(asks(w, FAR, "a.example.com", "/", [head("connection", "close, X-Secret"), head("x-secret", "1"), head("te", "trailers"), head("transfer-encoding", "chunked"), head("x-kept", "1")]))
+    assert [h.name.clone() for h in g.headers] == ["host", "x-kept", "x-hero-person"]
+}
+
+test "a local name from elsewhere is nobody's" {
+    let w = world([a_door("x.localhost", .Socket, "hero_x/web.sock"), a_door("localhost", .RouterUi, "")])
+    for h in ["x.localhost", "localhost:8080", "127.0.0.1", "[::1]", "X.LOCALHOST."] {
+        let r = reply(asks(w, FAR, h, "/", [head("accept", "text/html")]))
+        assert r.status == 404 && !r.body.contains("x.localhost</a>")
+    }
+    assert is_at(passed(asks(w, HERE, "x.localhost", "/", [])), "/s/local/hero_x/web.sock")
+}
+
+test "without a door only who is near comes to the router" {
+    let w = world([])
+    assert status(asks(w, FAR, "other.example.com", "/hero_db/ui", [])) == 404
+    let g = passed(asks(w, HERE, "127.0.0.1:8080", "/local/hero_db/ui", []))
+    assert is_at(g, "/s/local/hero_router/rpc.sock")
+    assert is_at(passed(asks(w, OVERLAY, "some.name", "/local/hero_db/ui", [])), "/s/local/hero_router/rpc.sock")
+    assert decide(w, Visitor { peer: ip(HERE), fronted: true }, Ask { method: "GET", target: std.bytes.of_str("/local/hero_db/ui"), headers: [head("host", "a.example.com")] }) is .Say { .. }
+    assert status(asks(w, HERE, "gone.localhost", "/", [])) == 404 && status(asks(w, HERE, "127.0.0.1", "/.git/config", [])) == 404
+    assert status(asks(w, HERE, "127.0.0.1", "/a", [head("x-vid", "1"), head("x-vid", "2")])) == 400
+    assert status(asks(w, HERE, "127.0.0.1", "/a", [head("host", "b")])) == 400
+}
+
+test "a closed door says nothing, and an old sign-in is refused" {
+    let deny = proxy.proxy.DomainRoute { auth_mode: .Deny, ..a_door("a.example.com", .Dir, "/srv") }
+    let old = proxy.proxy.DomainRoute { auth_mode: .Oauth, ..a_door("b.example.com", .Dir, "/srv") }
+    let w = world([deny, old, a_door("c.example.com", .RouterUi, "")])
+    assert status(asks(w, FAR, "a.example.com", "/", [])) == 404 && reply(asks(w, FAR, "a.example.com", "/", [])).body.is_empty()
+    assert status(asks(w, FAR, "b.example.com", "/", [])) == 403
+    // A row that would open the whole router: it was written past the rules.
+    assert status(asks(w, FAR, "c.example.com", "/local/hero_db/api/main/rpc", [])) == 404
+}
+
+test "https, home and redirect" {
+    let d = proxy.proxy.DomainRoute { https_redirect: true, home_path: .Some("/start"), response_headers: .Some("X-Robots-Tag: none"), ..a_door("a.example.com", .Dir, "/srv") }
+    let w = world([d, a_door("b.example.com", .Redirect, "https://c.example.com/x")])
+    let r = reply(asks(w, FAR, "a.example.com:80", "/y?z", []))
+    assert r.status == 308 && (header_of(r.headers, "location") ?? "") == "https://a.example.com/y?z"
+    // Who writes the header themselves is not believed.
+    assert status(asks(w, FAR, "a.example.com", "/", [head("x-forwarded-proto", "https")])) == 308
+    let trusted = World { trusted: [ip(FAR)], ..w.clone() }
+    let h = reply(asks(trusted, FAR, "a.example.com", "/?q", [head("x-forwarded-proto", "https")]))
+    assert h.status == 303 && (header_of(h.headers, "location") ?? "") == "/start?q" && (header_of(h.headers, "x-robots-tag") ?? "") == "none"
+    assert status(asks(w, OVERLAY, "a.example.com", "/", [])) == 303
+    assert (header_of(reply(asks(w, FAR, "b.example.com", "/any", [])).headers, "location") ?? "") == "https://c.example.com/x"
+}
+
+test "a web server learns who visits it" {
+    let w = world([a_door("a.example.com", .Http, "http://10.0.0.1:81/base")])
+    let g = passed(asks(w, FAR, "a.example.com", "/health", [head("x-forwarded-for", "1.2.3.4")]))
+    assert (g.to is .Tcp { host, port, tls } && host == "10.0.0.1" && port == 81 && !tls) && g.path == "/base/health"
+    assert (header_of(g.headers, "x-forwarded-for") ?? "") == FAR && (header_of(g.headers, "host") ?? "") == "10.0.0.1:81" && (header_of(g.headers, "x-forwarded-host") ?? "") == "a.example.com"
+    // The last one is what the front saw; what is before it, the visitor wrote.
+    let t = passed(asks(World { trusted: [ip(FAR)], ..w.clone() }, FAR, "a.example.com", "/", [head("x-forwarded-for", "127.0.0.1, 9.9.9.9")]))
+    assert (header_of(t.headers, "x-forwarded-for") ?? "") == "9.9.9.9"
+}
+
+test "a door for some services" {
+    let d = proxy.proxy.DomainRoute { rewrite: .Some(.Api), allowed_services: .Some("hero_x"), ..a_door("api.example.com", .RouterUi, "") }
+    let w = world([d])
+    let post = Ask { method: "POST", target: std.bytes.of_str("/hero_x/api/main/rpc"), headers: [head("host", "api.example.com")] }
+    let g = passed(decide(w, Visitor { peer: ip(FAR) }, post))
+    assert g.path == "/local/hero_x/api/main/rpc" && (g.check is .Some(c) && c.destination)
+    assert status(asks(w, FAR, "api.example.com", "/hero_db/api/main/rpc", [])) == 403
+    assert status(asks(w, FAR, "api.example.com", "/other_hero/hero_x/api/main/rpc", [])) == 403
+    assert status(asks(w, FAR, "api.example.com", "/hero_x/ui", [])) == 404
+    let c = Check { destination: true }
+    assert refused(c, "{\"method\":\"a\",\"destination\":\"x\"}") is .Some(_) && refused(c, "[{\"destination\":1}]") is .Some(_) && refused(c, "{\"params\":{\"destination\":1}}") is .None
+}
+
+test "a door for some methods" {
+    let allowed = "hero_x.main.read, hero_x.web.*"
+    assert gate(allowed, "/local/hero_x/ui/a.js") is .Open && gate(allowed, "/local/hero_x") is .Open
+    for p in ["/local/hero_db/ui", "/far/hero_x/ui", "/local/hero_x/admin", "/local/hero_x/mcp", "/local/hero_x/RPC", "/local/hero_x/a%2Fb", "/local"] { assert gate(allowed, p) is .Shut { .. } }
+    let main = Check { allowed, name: "hero_x", rest: ["main", "rpc"] }
+    assert refused(main, "{\"method\":\"read\"}") is .None
+    for b in ["{\"method\":\"write\"}", "[{\"method\":\"read\"},{\"method\":\"write\"}]", "", "[]", "{}", "{\"method\":\"read\",\"method\":\"write\"}", "{\"method\":1}"] { assert refused(main, b) is .Some(_) }
+    assert refused(Check { rest: ["web", "events"], ..main.clone() }, "") is .None && refused(Check { rest: ["main", "events"], ..main.clone() }, "") is .Some(_)
+    assert refused(Check { rest: ["other", "openrpc.json"], ..main.clone() }, "") is .Some(_)
+}
+
+priv fn from_page(w: World, origin: str) -> Step { asks(w, HERE, "api.localhost", "/hero_x/api/main/rpc", [head("origin", origin)]) }
+
+test "a page of our own may call the api door" {
+    let d = proxy.proxy.DomainRoute { rewrite: .Some(.Api), ..a_door("api.localhost", .RouterUi, "") }
+    let w = world([d, a_door("app.example.com", .Dir, "/srv")])
+    assert (passed(from_page(w, "http://x.localhost:8080")).cors ?? "") == "http://x.localhost:8080" && passed(from_page(w, "https://app.example.com")).cors is .Some(_)
+    assert passed(from_page(w, "https://evil.example")).cors is .None && passed(from_page(w, "null")).cors is .None
+}
+
+test "guests, stopped services and pinned vaults" {
+    let w = world([proxy.proxy.DomainRoute { path_prefix: .Some(GUEST), ..a_door("a.example.com", .Socket, ROUTER) }, proxy.proxy.DomainRoute { context: .Some(3), ..a_door("b.example.com", .Socket, "hero_x/web.sock") }])
+    assert passed(asks(w, FAR, "a.example.com", "/p_d75d69a5/ui", [])).path == "/p_d75d69a5/ui" && status(asks(w, FAR, "a.example.com", "/p_foo", [])) == 404
+    let g = passed(asks(w, FAR, "b.example.com", "/", [head("x-vid", "1"), head("x-vid", "2")]))
+    assert [h.value.clone() for h in g.headers if h.name == "x-vid"] == ["3"]
+    assert status(asks(World { stopped: ["hero_x"], ..w.clone() }, FAR, "b.example.com", "/", [])) == 503
+}
+
+test "what is written on a page cannot run there" {
+    let p = trouble_page(unknown_host("<script>x"), .Some(proxy.proxy.DomainRoute { unavailable_note: .Some("<b>"), ..a_door("a\"b", .Dir, "/") }), [])
+    assert !p.contains("<script>x") && !p.contains("<b>") && !p.contains("a\"b")
+}

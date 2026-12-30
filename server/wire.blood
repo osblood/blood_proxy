@@ -1,0 +1,290 @@
+/// HTTP/1.1 as bytes: how long a body is, and what the head of an answer says. No socket here.
+namespace proxy
+
+/// A body as it comes in, by what its head said.
+pub enum Framing { None, Length, Chunked, ToTheEnd }
+
+@derive(std.Copy, std.Eq)
+priv enum Phase { Size, Data, AfterData, Trailer, Done }
+
+pub struct Body { pub framing: Framing, pub left: u64 = 0, priv phase: Phase = .Size, priv trailer: u64 = 0 }
+
+/// Not HTTP, or not something that everybody reads in the same way.
+pub struct Garbled {}
+
+pub fn body_none() -> Body { Body { framing: .None, phase: .Done } }
+pub fn body_length(n: u64) -> Body { Body { framing: .Length, left: n, phase: if n == 0 { .Done } else { .Data } } }
+pub fn body_chunked() -> Body { Body { framing: .Chunked } }
+pub fn body_to_the_end() -> Body { Body { framing: .ToTheEnd, phase: .Data } }
+
+pub fn Body.is_done(b: Body) -> bool { b.phase == .Done }
+
+/// The other side said it is over. Whether the body was whole.
+pub fn Body.ended(mut b: Body) -> bool {
+    if b.framing is .ToTheEnd { b.phase = .Done }
+    b.phase == .Done
+}
+
+priv const MAX_LINE: u64 = 4096
+priv const MAX_TRAILER: u64 = 16384
+
+/// Takes what is there of the body out of `rx` and puts its content in `out`.
+pub fn Body.take(mut b: Body, mut rx: std.bytes.Bytes, mut out: std.bytes.Bytes) fails { Garbled } {
+    let at: u64 = 0
+    while b.phase != .Done && at < rx.len() {
+        if b.phase == .Data {
+            let there = rx.len() - at
+            let n = if b.framing is .ToTheEnd || there < b.left { there } else { b.left }
+            out.push_bytes(rx.view_range(at, at + n))
+            at += n
+            if !(b.framing is .ToTheEnd) { b.left -= n }
+            if b.left == 0 && b.framing is .Length { b.phase = .Done }
+            if b.left == 0 && b.framing is .Chunked { b.phase = .AfterData }
+            continue
+        }
+        if b.phase == .AfterData {
+            if rx.len() - at < 2 { break }
+            if rx.byte(at) != 13 || rx.byte(at + 1) != 10 { fail Garbled {} }
+            at += 2
+            b.phase = .Size
+            continue
+        }
+        // A line: the size of a chunk, or a trailer. A lone LF is not the end of one.
+        let end = line_end(rx, at)?
+        let .Some(end) = end else { break }
+        if b.phase == .Size {
+            b.left = chunk_size(rx.view_range(at, end))?
+            b.phase = if b.left == 0 { .Trailer } else { .Data }
+        } else {
+            b.trailer += end - at
+            if b.trailer > MAX_TRAILER { fail Garbled {} }
+            // Trailers are not passed on.
+            if end == at { b.phase = .Done }
+        }
+        at = end + 2
+    }
+    rx.consume(at)
+}
+
+priv fn line_end(rx: std.bytes.Bytes, r#from: u64) -> Option<u64> fails { Garbled } {
+    let i = r#from
+    while i < rx.len() {
+        if i - r#from > MAX_LINE || rx.byte(i) == 10 { fail Garbled {} }
+        if rx.byte(i) == 13 {
+            if i + 1 >= rx.len() { return .None }
+            if rx.byte(i + 1) != 10 { fail Garbled {} }
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn chunk_size(line: [u8]) -> u64 fails { Garbled } {
+    let n: u64 = 0
+    let digits: u64 = 0
+    for b in line {
+        if hex_value(b) is .Some(v) {
+            digits += 1
+            if digits > 12 { fail Garbled {} }
+            n = n * 16 + v.to_u64()
+            continue
+        }
+        // What comes after `;` says nothing we need.
+        if b == 59 && digits > 0 { return n }
+        fail Garbled {}
+    }
+    if digits == 0 { fail Garbled {} }
+    n
+}
+
+pub fn push_chunk(mut out: std.bytes.Bytes, part: [u8]) {
+    if part.len() == 0 { return }
+    let digits = b"0123456789abcdef"
+    let shift: u64 = 60
+    let begun = false
+    loop {
+        let d = part.len() >> shift & 15
+        if d != 0 || begun || shift == 0 { begun = true; out.push_byte(digits[d]) }
+        if shift == 0 { break }
+        shift -= 4
+    }
+    out.push_str("\r\n")
+    out.push_bytes(part)
+    out.push_str("\r\n")
+}
+
+pub const LAST_CHUNK: str = "0\r\n\r\n"
+
+pub struct Answer { pub status: u16, pub headers: Vec<Header>, pub length: Option<u64>, pub chunked: bool }
+
+pub const MAX_HEAD: u64 = 65536
+
+/// The head of an answer, taken out of `rx`. None: it is not all there yet.
+pub fn take_answer(mut rx: std.bytes.Bytes) -> Option<Answer> fails { Garbled } {
+    let end: u64 = 0
+    let found = false
+    let raw = rx.view_of()
+    for i in 3..raw.len() {
+        if raw[i] == 10 && raw[i - 1] == 13 && raw[i - 2] == 10 && raw[i - 3] == 13 { end = i + 1; found = true; break }
+    }
+    if !found { if raw.len() > MAX_HEAD { fail Garbled {} }; return .None }
+    if end > MAX_HEAD { fail Garbled {} }
+    // As one byte for each letter, so a header in Latin-1 is no reason to refuse.
+    let lines = latin(raw[0..end - 4]).split("\r\n")
+    let first = lines[0]
+    if !first.starts_with("HTTP/1.") || first.len() < 12 { fail Garbled {} }
+    let status = std.num.parse_u64(first[9..12]) catch { _ => fail Garbled {} }
+    if status < 100 || status > 599 { fail Garbled {} }
+    let headers: Vec<Header> = []
+    let length: Option<u64> = .None
+    let chunked = false
+    for i in 1..lines.len() {
+        let l = lines[i]
+        let at = l.find(":") catch { _ => fail Garbled {} }
+        let name = l[0..at].lower()
+        if name.is_empty() { fail Garbled {} }
+        for b in std.bytes.of_str(name) { if !http.is_tchar(b) { fail Garbled {} } }
+        let value = std.text.trim(l[at + 1..l.len()])
+        if name == "transfer-encoding" {
+            if value.lower() != "chunked" { fail Garbled {} }
+            chunked = true
+        }
+        if name == "content-length" {
+            let n = std.num.parse_u64(value) catch { _ => fail Garbled {} }
+            if length is .Some(m) && m != n { fail Garbled {} }
+            length = .Some(n)
+        }
+        headers.push(Header { name, value })
+    }
+    rx.consume(end)
+    .Some(Answer { status: status.to_u16(), headers, length, chunked })
+}
+
+/// Bytes as text of the same bytes when it is UTF-8; else each byte above 127 is a letter of Latin-1.
+pub fn latin(raw: [u8]) -> str {
+    let whole: Option<str> = try std.text.from_utf8_slice(raw)
+    if whole is .Some(s) { return s }
+    let out = std.bytes.Bytes.new()
+    for b in raw { let _ = out.push_scalar(b.to_u32()) }
+    out.to_str() ?? ""
+}
+
+/// How an answer goes on: what its body is, from its status and what was asked.
+pub fn body_of(a: Answer, method: str) -> Body {
+    if method == "HEAD" || a.status < 200 || a.status == 204 || a.status == 304 { body_none() }
+    else if a.chunked { body_chunked() }
+    else if a.length is .Some(n) { body_length(n) }
+    else { body_to_the_end() }
+}
+
+pub fn reason(status: u16) -> str {
+    match status {
+        101 => "Switching Protocols", 200 => "OK", 201 => "Created", 204 => "No Content", 206 => "Partial Content", 207 => "Multi-Status", 301 => "Moved Permanently", 302 => "Found", 303 => "See Other", 304 => "Not Modified",
+        307 => "Temporary Redirect", 308 => "Permanent Redirect", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 408 => "Request Timeout",
+        409 => "Conflict", 413 => "Content Too Large", 416 => "Range Not Satisfiable", 431 => "Request Header Fields Too Large", 500 => "Internal Server Error", 502 => "Bad Gateway", 503 => "Service Unavailable", 504 => "Gateway Timeout",
+        _ => "Status",
+    }
+}
+
+/// No line break gets in a head, whoever wrote the value.
+pub fn push_header(mut out: std.bytes.Bytes, name: str, value: str) {
+    for b in std.bytes.of_str(value) { if b == 13 || b == 10 || b == 0 { return } }
+    out.push_str(name)
+    out.push_str(": ")
+    out.push_str(value)
+    out.push_str("\r\n")
+}
+
+pub fn push_status(mut out: std.bytes.Bytes, status: u16) {
+    out.push_str("HTTP/1.1 ")
+    out.push_u64(status.to_u64())
+    out.push_str(" ${reason(status)}\r\n")
+}
+
+/// A whole answer of ours.
+pub fn push_reply(mut out: std.bytes.Bytes, r: Reply, head_only: bool, close: bool) {
+    push_status(mut out, r.status)
+    for h in r.headers { push_header(mut out, h.name, h.value) }
+    if r.status != 204 && r.status != 304 { push_header(mut out, "content-length", "${r.body.len()}") }
+    if close { push_header(mut out, "connection", "close") }
+    out.push_str("\r\n")
+    if !head_only && r.status != 204 { out.push_str(r.body) }
+}
+
+// ── what comes in ───────────────────────────────────────────────────────────
+
+pub struct Request { pub ask: Ask, pub body: Body, pub keep: bool, pub waits: bool, pub old: bool }
+
+/// Not taken, with the status that says why.
+pub struct Declined { pub status: u16 }
+
+priv const MAX_HEADERS: u64 = 128
+
+/// The head of a request, taken out of `rx`. None: it is not all there yet. `scan` is where to go on looking.
+/// Strict: what a program behind us could read in another way than we do is refused, and never put right.
+pub fn take_request(mut rx: std.bytes.Bytes, mut scan: u64) -> Option<Request> fails { Declined } {
+    // An empty line before a request is allowed.
+    while rx.len() >= 2 && rx.byte(0) == 13 && rx.byte(1) == 10 { rx.consume(2); scan = 0 }
+    let raw = rx.view_of()
+    let end: u64 = 0
+    let i = if scan < 3 { 3 } else { scan }
+    while i < raw.len() {
+        if raw[i] == 10 && raw[i - 1] == 13 && raw[i - 2] == 10 && raw[i - 3] == 13 { end = i + 1; break }
+        i += 1
+    }
+    if end > MAX_HEAD || end == 0 && raw.len() > MAX_HEAD { fail Declined { status: 431 } }
+    if end == 0 { scan = i; return .None }
+    for n in 0..end {
+        let b = raw[n]
+        if b == 0 || b == 10 && raw[n - 1] != 13 || b == 13 && raw[n + 1] != 10 { fail Declined { status: 400 } }
+    }
+    let first: u64 = 0
+    while raw[first] != 13 { first += 1 }
+    let gap: u64 = 0
+    while gap < first && raw[gap] != 32 { gap += 1 }
+    // `METHOD target HTTP/1.x`, with one space between.
+    if gap == 0 || first < gap + 11 || raw[first - 9] != 32 { fail Declined { status: 400 } }
+    for n in 0..gap { if !http.is_tchar(raw[n]) { fail Declined { status: 400 } } }
+    let version = latin(raw[first - 8..first])
+    if version != "HTTP/1.1" && version != "HTTP/1.0" { fail Declined { status: 505 } }
+    for n in gap + 1..first - 9 { if raw[n] <= 32 || raw[n] == 127 { fail Declined { status: 400 } } }
+    let ask = Ask { method: latin(raw[0..gap]), target: raw[gap + 1..first - 9].to_vec(), headers: [] }
+    let old = version == "HTTP/1.0"
+    let length: Option<u64> = .None
+    let (chunked, keep, waits) = (false, !old, false)
+    let text = if end > first + 4 { latin(raw[first + 2..end - 4]) } else { "" }
+    if !text.is_empty() {
+        let lines = text.split("\r\n")
+        if lines.len() > MAX_HEADERS { fail Declined { status: 431 } }
+        for l in lines {
+            let at = l.find(":") catch { _ => fail Declined { status: 400 } }
+            let name = l[0..at].lower()
+            if name.is_empty() { fail Declined { status: 400 } }
+            // A space before the colon, or a line that goes on: both are not a name.
+            for b in std.bytes.of_str(name) { if !http.is_tchar(b) { fail Declined { status: 400 } } }
+            let value = std.text.trim(l[at + 1..l.len()])
+            match name {
+                "content-length" => {
+                    if length is .Some(_) || value.is_empty() { fail Declined { status: 400 } }
+                    for b in std.bytes.of_str(value) { if b < 48 || b > 57 { fail Declined { status: 400 } } }
+                    length = .Some(std.num.parse_u64(value) catch { _ => fail Declined { status: 400 } })
+                },
+                "transfer-encoding" => {
+                    if chunked || old || value.lower() != "chunked" { fail Declined { status: 400 } }
+                    chunked = true
+                },
+                "connection" => if has_word(value, "close") { keep = false },
+                "expect" => { if value.lower() != "100-continue" { fail Declined { status: 417 } }; waits = true },
+                _ => (),
+            }
+            ask.headers.push(Header { name, value })
+        }
+    }
+    if chunked && length is .Some(_) { fail Declined { status: 400 } }
+    if !old && header_of(ask.headers, "host") is .None { fail Declined { status: 400 } }
+    let body = if chunked { body_chunked() } else if length is .Some(n) { body_length(n) } else { body_none() }
+    rx.consume(end)
+    scan = 0
+    .Some(Request { ask, body, keep, waits: waits && !old, old })
+}

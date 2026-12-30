@@ -1,0 +1,27 @@
+/// What the domain `proxy` does. This file is yours: `oschema` made it once, and never writes it again.
+namespace proxy.proxy
+
+pub layer ProxyApi.Live: ProxyApi {
+    fn service_list() -> std.Vec<ServiceInfo> fails { rpcbin.Fault } { rpcbin.not_made("service_list")? }
+    fn socket_list() -> std.Vec<str> fails { rpcbin.Fault } { rpcbin.not_made("socket_list")? }
+    fn publishable_list() -> std.Vec<Publishable> fails { rpcbin.Fault } { rpcbin.not_made("publishable_list")? }
+    fn endpoint_stop(name: str) -> str fails { rpcbin.Fault } { rpcbin.not_made("endpoint_stop")? }
+    fn endpoint_start(name: str) -> str fails { rpcbin.Fault } { rpcbin.not_made("endpoint_start")? }
+    fn endpoint_list_stopped() -> std.Vec<str> fails { rpcbin.Fault } { rpcbin.not_made("endpoint_list_stopped")? }
+    fn domain_list() -> std.Vec<DomainRoute> fails { rpcbin.Fault } { rpcbin.not_made("domain_list")? }
+    fn domain_get(sid: str) -> DomainRoute fails { rpcbin.Fault } { rpcbin.not_made("domain_get")? }
+    fn domain_add(params: DomainAdd) -> DomainRoute fails { rpcbin.Fault } { rpcbin.not_made("domain_add")? }
+    fn domain_update(params: DomainUpdate) -> DomainRoute fails { rpcbin.Fault } { rpcbin.not_made("domain_update")? }
+    fn domain_remove(sid: str) -> bool fails { rpcbin.Fault } { rpcbin.not_made("domain_remove")? }
+    fn listener_add(params: ListenerAdd) -> Listener fails { rpcbin.Fault } { rpcbin.not_made("listener_add")? }
+    fn listener_remove(sid: str) -> bool fails { rpcbin.Fault } { rpcbin.not_made("listener_remove")? }
+    fn listener_status() -> std.Vec<ListenerStatus> fails { rpcbin.Fault } { rpcbin.not_made("listener_status")? }
+    fn listener_start(sid: str) -> bool fails { rpcbin.Fault } { rpcbin.not_made("listener_start")? }
+    fn certificate_list() -> std.Vec<Certificate> fails { rpcbin.Fault } { rpcbin.not_made("certificate_list")? }
+    fn mycelium_info() -> MyceliumInfo fails { rpcbin.Fault } { rpcbin.not_made("mycelium_info")? }
+    fn diag_run() -> std.Vec<DiagTest> fails { rpcbin.Fault } { rpcbin.not_made("diag_run")? }
+    fn diag_port_check(ports: std.Vec<u64>) -> std.Vec<u64> fails { rpcbin.Fault } { rpcbin.not_made("diag_port_check")? }
+    fn settings_get(key: str) -> Setting fails { rpcbin.Fault } { rpcbin.not_made("settings_get")? }
+    fn settings_set(params: SettingsSet) -> Setting fails { rpcbin.Fault } { rpcbin.not_made("settings_set")? }
+    fn settings_list() -> std.Vec<Setting> fails { rpcbin.Fault } { rpcbin.not_made("settings_list")? }
+}

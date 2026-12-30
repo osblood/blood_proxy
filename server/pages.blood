@@ -1,0 +1,156 @@
+/// What the proxy says itself: errors, and lists of what is here. As JSON for a program, as a page for a browser.
+namespace proxy
+
+pub struct Reply { pub status: u16, pub headers: Vec<Header> = [], pub body: str = "" }
+
+/// Every layer of a Hero says in this form what is wrong, so a page can be made of the error of another one too.
+@derive(std.Json)
+pub struct Trouble {
+    pub error: str,
+    pub layer: str = "hero_proxy",
+    pub r#service: str = "",
+    pub surface: str = "",
+    pub reason: str = "",
+    pub retryable: bool = false,
+    pub hints: Vec<str> = [],
+}
+
+priv const HTML: str = "text/html; charset=utf-8"
+priv const TEXT: str = "text/plain; charset=utf-8"
+
+pub fn head(name: str, value: str) -> Header { Header { name: name.clone(), value: value.clone() } }
+
+pub fn plain(status: u16, text: str) -> Reply { Reply { status, headers: [head("content-type", TEXT)], body: text.clone() } }
+
+pub fn empty(status: u16) -> Reply { Reply { status } }
+
+pub fn json(status: u16, text: str) -> Reply { Reply { status, headers: [head("content-type", "application/json")], body: text.clone() } }
+
+pub fn moved(status: u16, to: str) -> Reply { Reply { status, headers: [head("location", to), head("cache-control", "no-store")] } }
+
+pub fn html(status: u16, text: str) -> Reply { Reply { status, headers: [head("content-type", HTML)], body: text.clone() } }
+
+pub fn unknown_host(host: str) -> Trouble {
+    let name = host_name(host)
+    let first = name.split(".")
+    Trouble { error: "unknown_host", r#service: first[0].clone(), reason: "no door named '$name' is configured on this proxy", hints: ["GET /.well-known/hero/doors.json lists the configured doors"] }
+}
+
+pub fn target_down(name: str) -> Trouble {
+    let hints: Vec<str> = []
+    if !name.is_empty() && name != "hero_router" { hints.push("hero_proc service start $name"); hints.push("hero_proc service status $name") }
+    hints.push("hero_proc service status hero_router")
+    hints.push("hero_proc service start hero_router")
+    Trouble { error: "upstream_down", r#service: name.clone(), reason: "what is behind this door cannot be reached", retryable: true, hints }
+}
+
+pub fn router_down() -> Trouble {
+    Trouble { error: "router_down", reason: "hero_router is not reachable from the proxy", retryable: true, hints: ["hero_proc service status hero_router", "hero_proc service start hero_router"] }
+}
+
+pub fn stopped(name: str) -> Trouble {
+    Trouble { error: "router_down", r#service: name.clone(), reason: "'$name' is administratively stopped at the proxy", hints: ["endpoint_start of the proxy lets it through again"] }
+}
+
+pub fn not_api(path: str) -> Trouble {
+    Trouble {
+        error: "not_api_path", surface: "api", reason: "'$path' is not a machine-API path — this door serves /<service>/api/<domain>/rpc only",
+        hints: ["POST /<service>/api/<domain>/rpc for JSON-RPC calls", "GET / lists the services whose APIs are reachable"],
+    }
+}
+
+pub fn not_allowed(name: str) -> Trouble {
+    Trouble { error: "service_not_allowed", r#service: name.clone(), reason: if name.is_empty() { "this address is not served through this door" } else { "'$name' is not served through this door" } }
+}
+
+pub fn status_of(t: Trouble) -> u16 {
+    match t.error { "unknown_host" | "not_api_path" => 404, "service_not_registered" => 409, "service_not_allowed" => 403, _ => 503 }
+}
+
+/// A call that a door does not pass on, as the caller of a method expects it.
+pub fn call_refused(why: str) -> Reply {
+    json(403, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32601,\"message\":${std.json.encode(why)},\"data\":{\"error\":\"method_not_allowed\",\"layer\":\"hero_proxy\"}}}")
+}
+
+/// The reply for an error of ours. `d` is the door it is about, `doors` the ones to name on the page: only for who is here.
+pub fn trouble(t: Trouble, page: bool, d: Option<proxy.proxy.DomainRoute>, doors: Vec<proxy.proxy.DomainRoute>) -> Reply {
+    let status = status_of(t)
+    let r = if page { html(status, trouble_page(t, d, doors)) } else { json(status, std.json.encode(t)) }
+    r.headers.push(head("x-hero-error", t.error))
+    if status == 503 { r.headers.push(head("retry-after", "2")) }
+    r
+}
+
+pub fn escape(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
+
+/// Whose door it is, for the title of a page.
+pub fn service_of_door(d: proxy.proxy.DomainRoute) -> str {
+    if d.r#service is .Some(s) { return s.clone() }
+    if d.target_type == .HttpRpc || d.target_type == .Vfs { if read_service(d.target) is .Some((_, name)) { return name.clone() } }
+    if d.target_type == .RouterUi {
+        let s: Vec<str> = [x.clone() for x in (d.strip_prefix ?? "").split("/") if !x.is_empty()]
+        if s.len() >= 3 && is_one_of(["ui", "web", "admin"], s[2]) { return s[1].clone() }
+        if s.len() > 0 { return s[0].clone() }
+    }
+    let first = d.domain.split(".")
+    if first[0] == "*" { "" } else { first[0].clone() }
+}
+
+priv const STYLE: str = "body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:#0f1115;color:#e6e8eb;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.card{max-width:36rem;margin:1rem;padding:2.5rem;background:#171a21;border:1px solid #262b36;border-radius:12px}
+h1{font-size:1.35rem;margin:0 0 .75rem}code,a{color:#7c9eff}a{text-decoration:none}a:hover{text-decoration:underline}
+p{color:#aab0bb;line-height:1.5;margin:.5rem 0}p.lead{color:#e6e8eb;margin-top:1.25rem}
+p.note{color:#e6e8eb;background:#1d2430;border:1px solid #2f3a4d;border-left:3px solid #7c9eff;border-radius:8px;padding:.75rem 1rem;margin:1rem 0;white-space:pre-wrap}
+pre{background:#0f1115;border:1px solid #262b36;border-radius:8px;padding:.9rem 1rem;overflow-x:auto;color:#9fd48b;font-size:.85rem;user-select:all}
+ul{list-style:none;padding:0;margin:.5rem 0 0}li{margin:.25rem 0}.dim{color:#808896;font-size:.85rem}footer{margin-top:1.5rem;color:#808896;font-size:.75rem}"
+
+priv fn page(title: str, inside: str) -> str {
+    "<!DOCTYPE html>
+<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>${escape(title)} — Hero</title>
+<style>$STYLE</style></head><body><div class=\"card\">$inside</div></body></html>
+"
+}
+
+priv fn what_is_wrong(code: str) -> str {
+    match code {
+        "no_bundle" => "has no build published yet", "unknown_service" => "is not a known service here", "surface_not_declared" => "does not serve this surface",
+        "unknown_host" => "is not a configured door", "upstream_timeout" => "is not answering", "upstream_down" | "router_down" => "cannot be reached right now",
+        "service_not_allowed" => "is not served here", _ => "is not running right now",
+    }
+}
+
+/// Tries again by itself, 15 times, and then says so.
+priv const RETRY: str = "<p id=\"status\" class=\"dim\">This page tries again by itself.</p><script>(function(){var k='heroProxyRetry:'+location.pathname,n=Date.now(),s;try{s=JSON.parse(sessionStorage.getItem(k)||'{}')}catch(e){s={}}
+if(!s.at||n-s.at>60000)s={at:n,n:0};s.n++;try{sessionStorage.setItem(k,JSON.stringify(s))}catch(e){}
+var t=document.getElementById('status');if(s.n>=15){t.textContent='Still not there after '+s.n+' attempts. Do what is written above, then reload.';return}
+t.textContent='Attempt '+s.n+' of 15, the next in 2 seconds.';setTimeout(function(){location.reload()},2000)})();</script>"
+
+pub fn trouble_page(t: Trouble, d: Option<proxy.proxy.DomainRoute>, doors: Vec<proxy.proxy.DomainRoute>) -> str {
+    let name = if !t.r#service.is_empty() { t.r#service.clone() } else if d is .Some(x) { service_of_door(x) } else { "" }
+    if name.is_empty() { name = "this service" }
+    let out = "<h1><code>${escape(name)}</code> ${what_is_wrong(t.error)}</h1><p>${escape(t.reason)}</p>"
+    if d is .Some(x) && x.unavailable_note is .Some(note) { out.push("<p class=\"note\">${escape(note)}</p>") }
+    if !t.hints.is_empty() { out.push("<p class=\"lead\">Fix it from a terminal:</p><pre>${escape(std.text.join(t.hints, "\n"))}</pre>") }
+    if !doors.is_empty() {
+        out.push("<p class=\"lead\">Other doors on this proxy:</p><ul>")
+        for x in doors { out.push("<li><a data-door=\"${escape(x.domain)}\" href=\"#\">${escape(x.domain)}</a> <span class=\"dim\">${escape(x.strip_prefix ?? "")}</span></li>") }
+        out.push("</ul><script>document.querySelectorAll('a[data-door]').forEach(function(a){a.href=location.protocol+'//'+a.dataset.door+(location.port?':'+location.port:'')+'/'})</script>")
+    }
+    out.push(if t.retryable { RETRY } else { "" })
+    out.push("<footer>${escape(if d is .Some(x) { x.domain.clone() } else { "-" })} · ${escape(t.layer)} · ${escape(t.error)}</footer>")
+    page(name, out)
+}
+
+pub struct Shown { pub name: str, pub link: str, pub more: str = "" }
+
+/// A list with links: the services behind a door, or what runs here.
+pub fn list_page(title: str, line: str, none: str, all: Vec<Shown>) -> str {
+    let out = "<h1><code>${escape(title)}</code></h1><p>${escape(line)}</p>"
+    if all.is_empty() { out.push("<p class=\"dim\">${escape(none)}</p>") } else {
+        out.push("<ul>")
+        for x in all { out.push("<li><a href=\"${escape(x.link)}\">${escape(x.name)}</a> <span class=\"dim\">${escape(x.more)}</span></li>") }
+        out.push("</ul>")
+    }
+    out.push("<footer>${escape(title)} · hero_proxy</footer>")
+    page(title, out)
+}

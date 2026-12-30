@@ -1,0 +1,49 @@
+# hero_repo.toml — blood_proxy
+
+name        = "blood_proxy"
+display     = "Blood Proxy"
+description = "The web entrance of a Hero: names, doors and listeners. The service hero_proxy, written in Blood."
+status      = "construction"
+forge_org   = "blood_code"
+forge_repo  = "blood_proxy"
+forge_repo_branch = "development"
+
+[[content]]
+name         = "blood_proxy_docs"
+path         = "docs"
+display      = "blood_proxy Docs"
+description  = "Collection marker over the blood_proxy books."
+status       = "ok"
+content_type = "hero_collection"
+dependencies = []
+
+[[content]]
+name         = "blood_proxy_manual"
+path         = "docs/blood_proxy_manual"
+display      = "Proxy Manual"
+description  = "Doors, listeners and the management API of blood_proxy."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []
+
+[[services]]
+name = "blood_proxy"
+# The code is in server/. This is the contract, that of hero_proxy. The router asks the running program itself.
+path = "services/hero_proxy"
+display = "Blood Proxy"
+description = "Names, doors and listeners: the methods of hero_proxy, from a program in Blood."
+version = "0.1.0"
+status = "construction"
+prefix = ""
+purpose = ["rpc"]
+implementation = "other"
+# It has one socket, rpc_bin.sock, and that is not declared: hero_router would take another name than
+# `rpc` as another service. Without one it takes the name of the repo.
+sockets = []
+dioxuswidgets = []
+dependencies = []
+
+[[services.binaries]]
+name = "hproxy"
+server_args = ["--server"]
+description = "The server (--server) and the command line."

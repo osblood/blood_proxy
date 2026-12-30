@@ -1,0 +1,83 @@
+namespace proxy
+
+pub fn a_door(domain: str, kind: proxy.proxy.TargetType, target: str) -> proxy.proxy.DomainRoute {
+    proxy.proxy.DomainRoute { domain: domain.clone(), target_type: kind, target: target.clone(), auth_mode: .None, enabled: true, priority: 100 }
+}
+
+priv fn why(d: proxy.proxy.DomainRoute) -> str { try { let _ = checked(d)?; "" } catch { Wrong { why } => why } }
+
+test "names are compared as DNS does" {
+    assert host_name("Admin.Example.COM.:8080") == "admin.example.com" && host_name("[::1]:80") == "[::1]" && host_name("a") == "a"
+    for h in ["localhost", "x.LOCALHOST:8080", "127.0.0.1:1", "[::1]", "localhost.", "[::ffff:127.0.0.1]:3"] { assert means_here(h) }
+    for h in ["example.com", "localhost.example.com", "10.0.0.1", "notlocalhost", ""] { assert !means_here(h) }
+}
+
+test "an exact name goes before a wildcard, and a long path before a short one" {
+    let deny = proxy.proxy.DomainRoute { auth_mode: .Deny, ..a_door("a.example.com", .Dir, "/deny") }
+    let doors = in_order([
+        a_door("*", .Dir, "/all"), a_door("*.example.com", .Dir, "/wild"), deny,
+        proxy.proxy.DomainRoute { path_prefix: .Some("/x"), ..a_door("a.example.com", .Dir, "/x") },
+        proxy.proxy.DomainRoute { path_prefix: .Some("/only"), ..a_door("b.example.com", .Dir, "/only") },
+        proxy.proxy.DomainRoute { enabled: false, ..a_door("c.example.com", .Dir, "/off") },
+    ])
+    let to = [("a.example.com", "/", "/deny"), ("A.Example.com.", "/xy", "/deny"), ("a.example.com:80", "/x/y", "/x"), ("b.example.com", "/", "/wild"),
+        ("b.example.com", "/only", "/only"), ("c.example.com", "/", "/wild"), ("a.b.example.com", "/", "/all"), ("[::1]", "/", "/all")]
+    for (host, path, want) in to { assert (door_for(doors, host, path) is .Some(d) && d.target == want) }
+    assert door_for([], "a", "/") is .None
+}
+
+test "of two alike the higher priority" {
+    let doors = in_order([a_door("a", .Dir, "/low"), proxy.proxy.DomainRoute { priority: 200, ..a_door("a", .Dir, "/high") }])
+    assert (door_for(doors, "a", "/") is .Some(d) && d.target == "/high")
+}
+
+test "the address of a key is that of Mycelium" {
+    let key = "570b113ff9ffb905ce1f6e8efa0e716e6ee09041a5a78438177980c7e14b8707"
+    let want = "4a6:4001:b1a6:a680:8574:423e:2526:23e7"
+    assert (overlay_of_key(key) is .Some(ip) && ip.text() == want)
+    for t in [key.clone(), "$key:8080", want.clone(), "[$want]", "[$want]:8080"] { assert (read_overlay(t) is .Some(.Tcp { host, port, .. }) && host == want && port == 8080) }
+    assert (read_overlay("$key:99") is .Some(.Tcp { port, .. }) && port == 99)
+    for t in ["", "abc", "::1", "10.0.0.1", "$key:0", "$key:x", "2001:db8::1", key[0..63].clone()] { assert read_overlay(t) is .None }
+}
+
+test "URLs" {
+    assert (read_url("http://a.b:81/x") is .Some(.Tcp { host, port, tls }) && host == "a.b" && port == 81 && !tls)
+    assert (read_url("https://[::1]") is .Some(.Tcp { host, port, tls }) && host == "::1" && port == 443 && tls)
+    for u in ["", "ftp://a", "http://", "http://a:0", "http://a:x", "http://u@a", "http://a b", "//a"] { assert read_url(u) is .None }
+}
+
+test "a door is put right, or refused with the reason" {
+    let d = checked(proxy.proxy.DomainRoute { path_prefix: .Some("/a/"), response_headers: .Some(" X-A: 1 \n\n X-B: 2"), home_path: .Some(""), ..a_door(" Docs.Example.com. ", .Dir, "/srv") }) catch { _ => a_door("", .Dir, "") }
+    assert d.domain == "docs.example.com" && (d.path_prefix ?? "") == "/a" && (d.response_headers ?? "") == "X-A: 1\nX-B: 2" && d.home_path is .None
+    let base = a_door("x.localhost", .RouterUi, "")
+    let bad = [
+        a_door("", .Dir, "/a"), a_door("a", .Dir, "b"), proxy.proxy.DomainRoute { browse: true, ..base.clone() }, a_door("a", .Redirect, "/x"), a_door("a", .HttpRpc, "a/b/c"),
+        proxy.proxy.DomainRoute { auth_mode: .Bearer, ..base.clone() }, proxy.proxy.DomainRoute { path_prefix: .Some("/%6d"), ..base.clone() }, proxy.proxy.DomainRoute { path_prefix: .Some("/a/../b"), ..base.clone() }, proxy.proxy.DomainRoute { path_prefix: .Some("a"), ..base.clone() },
+        proxy.proxy.DomainRoute { response_headers: .Some("Set-Cookie: a"), ..base.clone() }, proxy.proxy.DomainRoute { response_headers: .Some("X-A: 1\nx-a: 2"), ..base.clone() }, proxy.proxy.DomainRoute { response_headers: .Some("Proxy-X: 1"), ..base.clone() },
+        proxy.proxy.DomainRoute { rewrite: .Some(.Segment), ..base.clone() }, proxy.proxy.DomainRoute { rewrite: .Some(.MountAll), strip_prefix: .Some("/"), ..base.clone() }, proxy.proxy.DomainRoute { rewrite: .Some(.Api), strip_prefix: .Some("/a"), ..base.clone() },
+        proxy.proxy.DomainRoute { allowed_services: .Some("a,,b"), ..base.clone() }, proxy.proxy.DomainRoute { allowed_methods: .Some("a.b"), ..base.clone() }, proxy.proxy.DomainRoute { allowed_services: .Some("a"), ..a_door("a", .Dir, "/a") },
+        proxy.proxy.DomainRoute { allowed_methods: .Some("b.http.x"), ..a_door("a", .HttpRpc, "a") }, proxy.proxy.DomainRoute { home_path: .Some("//evil.example"), ..base.clone() }, proxy.proxy.DomainRoute { context: .Some(-1), ..base.clone() },
+        a_door("a", .Http, "https://a"), a_door("a", .Socket, "../x"),
+    ]
+    for i in 0..bad.len() { assert !why(bad[i]).is_empty() }
+    assert why(proxy.proxy.DomainRoute { allowed_methods: .Some("a.http.*, a.http.*"), ..a_door("a", .HttpRpc, "a") }).is_empty()
+}
+
+test "a public name never leads to the whole router" {
+    let pub_name = "hero.example.com"
+    let shut = [
+        a_door(pub_name, .Socket, ROUTER), a_door(pub_name, .Http, "http://127.0.0.1:9988"), a_door("*", .Socket, "unix:hero_router/rpc.sock"), a_door(pub_name, .RouterUi, ""),
+        proxy.proxy.DomainRoute { path_prefix: .Some("/local"), ..a_door(pub_name, .Socket, ROUTER) }, proxy.proxy.DomainRoute { path_prefix: .Some("/local/api"), ..a_door(pub_name, .Socket, ROUTER) },
+        proxy.proxy.DomainRoute { path_prefix: .Some("/far/hero_db"), ..a_door(pub_name, .Socket, ROUTER) }, proxy.proxy.DomainRoute { rewrite: .Some(.Api), ..a_door(pub_name, .RouterUi, "") },
+        proxy.proxy.DomainRoute { path_prefix: .Some(GUEST), strip_prefix: .Some(GUEST), ..a_door(pub_name, .Socket, ROUTER) }, a_door(pub_name, .Socket, "unix:/x/hero_router/other.sock"),
+        a_door(pub_name, .Https, "https://[::1]:9988/x"),
+    ]
+    for i in 0..shut.len() { assert open_to_all(shut[i]) is .Some(_) && !why(shut[i]).is_empty() }
+    let open = [
+        a_door("localhost", .RouterUi, ""), a_door("x.localhost", .Socket, ROUTER), proxy.proxy.DomainRoute { enabled: false, ..a_door(pub_name, .RouterUi, "") }, proxy.proxy.DomainRoute { auth_mode: .Deny, ..a_door(pub_name, .RouterUi, "") },
+        proxy.proxy.DomainRoute { path_prefix: .Some("/local/hero_x/ui"), ..a_door(pub_name, .Socket, ROUTER) }, proxy.proxy.DomainRoute { path_prefix: .Some(GUEST), ..a_door(pub_name, .Socket, ROUTER) },
+        proxy.proxy.DomainRoute { allowed_services: .Some("hero_x"), ..a_door(pub_name, .RouterUi, "") }, proxy.proxy.DomainRoute { rewrite: .Some(.MountAll), strip_prefix: .Some("/local/hero_x/ui"), ..a_door(pub_name, .RouterUi, "") },
+        a_door(pub_name, .Dir, "/srv"), a_door(pub_name, .Socket, "hero_x/web.sock"),
+    ]
+    for i in 0..open.len() { assert open_to_all(open[i]) is .None }
+}

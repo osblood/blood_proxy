@@ -1,0 +1,213 @@
+/// Paths of requests: the one spelling that is matched and forwarded, and what a `router_ui` door makes of them.
+namespace proxy
+
+pub const LOCAL: str = "local"
+/// Guest Heroes, `/p_<8 lowercase hex>`: one door publishes them all, and the router looks who may enter.
+pub const GUEST: str = "/p_"
+
+/// What a service shows at hero_router, in the third place of a path.
+priv const SURFACES: [str; 9] = ["api", "web", "admin", "docs", "js", "python", "mcp", "webdav", "ui"]
+
+pub fn is_one_of(all: [str], x: str) -> bool {
+    for a in all { if a == x { return true } }
+    false
+}
+
+pub fn hex_value(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { .Some(b - 48) } else if b >= 97 && b <= 102 { .Some(b - 87) } else if b >= 65 && b <= 70 { .Some(b - 55) } else { .None }
+}
+
+priv fn push_escaped(mut out: Vec<u8>, b: u8) {
+    let digits = b"0123456789ABCDEF"
+    out.push(37)
+    out.push(digits[(b / 16).to_u64()])
+    out.push(digits[(b % 16).to_u64()])
+}
+
+priv fn is_plain(b: u8) -> bool { b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45 || b == 46 || b == 95 || b == 126 }
+
+/// One segment of a path, for an address.
+pub fn escaped(s: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(s) { if is_plain(b) { out.push(b) } else { push_escaped(mut out, b) } }
+    std.text.from_utf8(out) ?? ""
+}
+
+/// Every escape read. None: one is broken, or it is no text.
+pub fn unescaped(s: str) -> Option<str> {
+    let from = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < from.len() {
+        if from[i] != 37 { out.push(from[i]); i += 1; continue }
+        if i + 2 >= from.len() { return .None }
+        let .Some(h) = hex_value(from[i + 1]) else { return .None }
+        let .Some(l) = hex_value(from[i + 2]) else { return .None }
+        out.push(h * 16 + l)
+        i += 3
+    }
+    let text: Option<str> = try std.text.from_utf8(out)
+    text
+}
+
+/// The path as every rule reads it and as the target gets it. A path that can be read in two ways is refused (None) and
+/// never put right: a coded `/` or `\`, `.` and `..`, an empty segment, NUL, a broken escape, bytes that are no text.
+pub fn canonical(raw: [u8]) -> Option<str> {
+    if raw.len() == 0 || raw[0] != 47 { return .None }
+    let out: Vec<u8> = []
+    let whole: Vec<u8> = []
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw[i]
+        if b == 37 {
+            if i + 2 >= raw.len() { return .None }
+            let .Some(h) = hex_value(raw[i + 1]) else { return .None }
+            let .Some(l) = hex_value(raw[i + 2]) else { return .None }
+            let v = h * 16 + l
+            if v == 0 || v == 47 || v == 92 { return .None }
+            whole.push(v)
+            if is_plain(v) { out.push(v) } else { push_escaped(mut out, v) }
+            i += 3
+            continue
+        }
+        if b == 0 || b == 92 { return .None }
+        whole.push(b)
+        if b >= 128 { push_escaped(mut out, b) } else { out.push(b) }
+        i += 1
+    }
+    if (try std.text.from_utf8(whole)) is .Err(_) { return .None }
+    let path = std.text.from_utf8(out) ?? ""
+    let rest = path[1..path.len()].clone()
+    let parts = rest.split("/")
+    for n in 0..parts.len() {
+        if parts[n] == "." || parts[n] == ".." || parts[n].is_empty() && n + 1 != parts.len() { return .None }
+    }
+    .Some(path)
+}
+
+/// Whether `prefix` covers `path`: `/a/b` covers `/a/b` and `/a/b/c`, and never `/a/bc`.
+pub fn covers(prefix: str, path: str) -> bool {
+    if prefix == "/" { return true }
+    if !path.starts_with(prefix) { return false }
+    prefix == GUEST || path.len() == prefix.len() || std.bytes.of_str(path)[prefix.len()] == 47
+}
+
+/// Without the `/` at its end.
+pub fn no_slash(s: str) -> str {
+    let n = s.len()
+    while n > 0 && std.bytes.of_str(s)[n - 1] == 47 { n -= 1 }
+    s[0..n].clone()
+}
+
+/// `path` without `prefix`, when that is a whole part of it.
+pub fn without(path: str, prefix: str) -> str {
+    let p = no_slash(prefix)
+    if p.is_empty() || !covers(p, path) { return path.clone() }
+    let rest = path[p.len()..path.len()]
+    if rest.is_empty() { "/" } else { rest.clone() }
+}
+
+pub fn segments(path: str) -> Vec<str> {
+    let p = path
+    let from: u64 = 0
+    while from < p.len() && std.bytes.of_str(p)[from] == 47 { from += 1 }
+    let rest = p[from..p.len()].clone()
+    rest.split("/")
+}
+
+priv fn at(parts: Vec<str>, i: u64) -> str { if i < parts.len() { parts[i].clone() } else { "" } }
+
+pub fn is_guest(path: str) -> bool {
+    let b = std.bytes.of_str(path)
+    if !path.starts_with(GUEST) || b.len() < 11 || b.len() > 11 && b[11] != 47 { return false }
+    for i in 3..11 { if !(b[i] >= 48 && b[i] <= 57 || b[i] >= 97 && b[i] <= 102) { return false } }
+    canonical(b) is .Some(c) && c == path
+}
+
+/// `/<node>/<service>/<surface>`: the router knows it as it is.
+pub fn is_surface(path: str) -> bool {
+    let s = segments(path)
+    !at(s, 0).is_empty() && is_one_of(SURFACES, at(s, 2))
+}
+
+/// The service in `/<node>/<service>`.
+pub fn service_in(path: str) -> str { at(segments(path), 1) }
+
+pub fn node_in(path: str) -> str { at(segments(path), 0) }
+
+/// `/local/<service>`, and one service at that: not what the router itself has there.
+pub fn names_service(path: str) -> bool {
+    let name = service_in(path)
+    node_in(path) == LOCAL && !name.is_empty() && name != "api" && name != "mcp"
+}
+
+pub fn is_api(path: str) -> bool {
+    let s = segments(path)
+    !at(s, 0).is_empty() && (at(s, 1) == "api" || !at(s, 1).is_empty() && at(s, 2) == "api")
+}
+
+// ── what a router_ui door makes of a path ───────────────────────────────────
+
+pub enum Shape { Mount { root: str }, Insert { segment: str }, Api, MountAll { root: str } }
+
+pub fn shape_of(r: proxy.proxy.DomainRoute) -> Shape {
+    let given = r.strip_prefix ?? ""
+    match r.rewrite {
+        .Some(.Segment) => .Insert { segment: std.text.trim_matches(given, "/") },
+        .Some(.Api) => .Api,
+        .Some(.MountAll) => .MountAll { root: given.clone() },
+        _ => if given == "@admin" { .Insert { segment: "admin" } } else { .Mount { root: given.clone() } },
+    }
+}
+
+pub struct Rewritten { pub path: str, pub prefix: Option<str> }
+
+pub fn rewrite(path: str, shape: Shape) -> Rewritten {
+    match shape {
+        .Mount { root } => {
+            let mount = no_slash(root)
+            let p = segments(path)
+            let m = segments(mount)
+            // The pages of another service, on the door of this one: the router says what they are.
+            if at(p, 2) == "ui" && at(m, 2) == "ui" && !at(p, 0).is_empty() && !at(p, 1).is_empty() && (at(p, 0) != at(m, 0) || at(p, 1) != at(m, 1)) {
+                return Rewritten { path: path.clone(), prefix: .None }
+            }
+            let front = at(p, 0) == LOCAL && !at(p, 1).is_empty() && p.len() <= 3 && at(p, 2).is_empty()
+            if is_surface(path) || front || mount.is_empty() { return Rewritten { path: path.clone(), prefix: .Some("") } }
+            // `/api/x` of a page goes to the service of the page, beside its `ui`.
+            if (at(p, 0) == "api" || at(p, 0) == "web") && p.len() > 1 && path.len() > at(p, 0).len() + 2 && m.len() > 1 {
+                let service = mount[0..mount.len() - at(m, m.len() - 1).len() - 1]
+                return Rewritten { path: "$service$path", prefix: .Some("") }
+            }
+            Rewritten { path: "$mount$path", prefix: .Some("") }
+        },
+        .Insert { segment } => {
+            let first = at(segments(path), 0)
+            if first.is_empty() { return Rewritten { path: path.clone(), prefix: .Some("") } }
+            if is_surface(path) { return Rewritten { path: path.clone(), prefix: .Some("/$first") } }
+            Rewritten { path: "/$first/$segment${path[first.len() + 1..path.len()]}", prefix: .Some("/$first") }
+        },
+        .Api => {
+            let s = segments(path)
+            let whole = !at(s, 0).is_empty() && at(s, 2) == "api"
+            Rewritten { path: if whole { path.clone() } else { "/$LOCAL$path" }, prefix: .Some("") }
+        },
+        .MountAll { root } => Rewritten { path: "${no_slash(root)}$path", prefix: .Some("") },
+    }
+}
+
+/// The service that a rewritten path goes to.
+pub fn addressed(shape: Shape, path: str) -> str {
+    if shape is .Insert { .. } && !is_surface(path) { node_in(path) } else { service_in(path) }
+}
+
+/// The service whose pages the door shows: always allowed there.
+pub fn mounted(shape: Shape) -> str { match shape { .Mount { root } => service_in(root), .MountAll { root } => service_in(root), _ => "" } }
+
+/// Whether the path stays on this Hero, or on the one that the door is for.
+pub fn stays_here(shape: Shape, path: str) -> bool {
+    if shape is .Insert { .. } && !is_surface(path) { return true }
+    let node = node_in(path)
+    let own = match shape { .Mount { root } => node_in(root), .MountAll { root } => node_in(root), _ => "" }
+    !node.is_empty() && (node == LOCAL || node == own)
+}

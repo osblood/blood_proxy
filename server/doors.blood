@@ -1,0 +1,331 @@
+/// Which door answers a request, and what a door may be. No door is looked at anywhere else.
+namespace proxy
+
+/// The router of this Hero, as a target.
+pub const ROUTER: str = "hero_router/rpc.sock"
+priv const ROUTER_PORT: str = "9988"
+pub const OVERLAY_PORT: u16 = 8080
+
+
+pub fn word<T: std.Json>(x: T) -> str { store.word(x) }
+
+// ── names ───────────────────────────────────────────────────────────────────
+
+/// The name in a `Host` header, without its port. An IPv6 address keeps its brackets.
+pub fn host_name(host: str) -> str {
+    let h = std.text.trim(host)
+    if h.starts_with("[") { return if (try h.find("]")) is .Ok(end) { h[0..end + 1].lower() } else { h.lower() } }
+    let end = h.find(":") ?? h.len()
+    door_name(h[0..end])
+}
+
+/// A name as it is kept: names have no capitals, and `a.b.` is `a.b`.
+pub fn door_name(raw: str) -> str {
+    let n = std.text.trim(raw).lower()
+    if n.ends_with(".") { n[0..n.len() - 1].clone() } else { n }
+}
+
+/// An address as it is meant: an IPv4 one inside an IPv6 one is the IPv4 one.
+pub fn plain_ip(ip: std.sys.IpAddr) -> std.sys.IpAddr {
+    if ip is .V6(v) && v.hi == 0 && v.lo >> 32 == 0xffff { .V4(std.sys.Ipv4Addr { addr: (v.lo & 0xffff_ffff).to_u32() }) } else { ip }
+}
+
+pub fn read_ip(s: str) -> Option<std.sys.IpAddr> {
+    let t = std.text.trim(s)
+    if t.starts_with("[") && t.ends_with("]") { t = t[1..t.len() - 1].clone() }
+    let ip: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(t)
+    if ip is .Some(x) { .Some(plain_ip(x)) } else { .None }
+}
+
+pub fn is_loopback(ip: std.sys.IpAddr) -> bool {
+    match plain_ip(ip) { .V4(v) => v.addr >> 24 == 127, .V6(v) => v.hi == 0 && v.lo == 1 }
+}
+
+/// Mycelium: 400::/7.
+pub fn is_overlay(ip: std.sys.IpAddr) -> bool { match plain_ip(ip) { .V4(_) => false, .V6(v) => v.hi >> 57 == 2 } }
+
+/// `localhost`, `x.localhost`, 127.0.0.1: names that can only mean the machine you are on.
+pub fn means_here(host: str) -> bool {
+    for n in [host_name(host), door_name(host)] {
+        if n == "localhost" || n.ends_with(".localhost") { return true }
+        if read_ip(n) is .Some(ip) && is_loopback(ip) { return true }
+    }
+    false
+}
+
+pub fn is_local_name(host: str) -> bool { let n = host_name(host); n.len() > 10 && n.ends_with(".localhost") }
+
+// ── which door ──────────────────────────────────────────────────────────────
+
+pub fn prefix_of(d: proxy.proxy.DomainRoute) -> str { let p = d.path_prefix ?? ""; if p.is_empty() { "/" } else { p.clone() } }
+
+/// The order in which doors are looked at: the highest priority first.
+pub fn in_order(all: Vec<proxy.proxy.DomainRoute>) -> Vec<proxy.proxy.DomainRoute> {
+    let out = all.clone()
+    out.sort_by({ a, b => if a.priority != b.priority { b.priority.cmp(a.priority) } else { std.text.cmp(a.domain, b.domain) } })
+    out
+}
+
+priv fn best(doors: Vec<proxy.proxy.DomainRoute>, name: str, path: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    let longest: u64 = 0
+    for i in 0..doors.len() {
+        let .Some(d) = doors.get_view(i) else { continue }
+        if !d.enabled || door_name(d.domain) != name { continue }
+        let p = prefix_of(d)
+        if p.len() > longest && covers(p, path) { found = .Some(i); longest = p.len() }
+    }
+    found
+}
+
+/// The door for a request: first by its exact name, then `*.` and the name without its first part, then `*`. Of these the
+/// one with the longest path, and then the first in order.
+pub fn door_for(doors: Vec<proxy.proxy.DomainRoute>, host: str, path: str) -> Option<proxy.proxy.DomainRoute> {
+    let name = host_name(host)
+    let names: Vec<str> = [name.clone()]
+    if name.starts_with("[") && name.ends_with("]") { names.push(name[1..name.len() - 1].clone()) } else if (try name.find(".")) is .Ok(dot) { names.push("*${name[dot..name.len()]}") }
+    names.push("*")
+    for n in names { if best(doors, n, path) is .Some(i) { return doors.get_cloned(i) } }
+    .None
+}
+
+// ── where a door goes ───────────────────────────────────────────────────────
+
+pub enum Target { Unix { path: str }, Tcp { host: str, port: u16, tls: bool } }
+
+/// A socket by the name that stands in a door: `hero_x/rpc.sock`, `unix:` before it or not, or a whole path.
+pub fn socket_path(sockets: str, target: str) -> str {
+    let t = target.clone()
+    if t.starts_with("unix://") { t = t[7..t.len()].clone() } else if t.starts_with("unix:") { t = t[5..t.len()].clone() }
+    t = std.text.trim(t)
+    if t.starts_with("/") { t.clone() } else if t.starts_with("$LOCAL/") { "$sockets/$t" } else { "$sockets/$LOCAL/$t" }
+}
+
+pub fn read_url(url: str) -> Option<Target> {
+    let tls = url.starts_with("https://")
+    if !tls && !url.starts_with("http://") { return .None }
+    let rest = url[(if tls { 8 } else { 7 })..url.len()]
+    let end = rest.len()
+    for stop in ["/", "?", "#"] { let at = rest.find(stop) ?? end; if at < end { end = at } }
+    let place = rest[0..end]
+    if place.is_empty() || place.contains("@") { return .None }
+    let port: u64 = if tls { 443 } else { 80 }
+    let host = place.clone()
+    let from: u64 = if place.starts_with("[") { place.find("]") ?? place.len() } else { 0 }
+    if (try place.find_from(":", from)) is .Ok(at) {
+        port = std.num.parse_u64(place[at + 1..place.len()]) ?? 0
+        host = place[0..at].clone()
+    }
+    if host.starts_with("[") { host = if host.ends_with("]") { host[1..host.len() - 1].clone() } else { "" } }
+    if host.is_empty() || port == 0 || port > 65535 { return .None }
+    for b in std.bytes.of_str(host) { if b <= 32 || b >= 127 { return .None } }
+    .Some(.Tcp { host, port: port.to_u16(), tls })
+}
+
+/// The address that Mycelium gives a public key: the first bytes of its hash, in 400::/7.
+pub fn overlay_of_key(key: str) -> Option<std.sys.IpAddr> {
+    let b = std.bytes.of_str(key)
+    if b.len() != 64 { return .None }
+    let raw: Vec<u8> = []
+    for i in 0..32 {
+        let .Some(h) = hex_value(b[2 * i]) else { return .None }
+        let .Some(l) = hex_value(b[2 * i + 1]) else { return .None }
+        raw.push(h * 16 + l)
+    }
+    let hash = std.hash.blake3(raw).to_vec()
+    let ones: u64 = 0
+    for i in 0..8 { if hash[0].to_u64() >> i & 1 == 1 { ones += 1 } }
+    let hi: u64 = 4 + ones % 2
+    let lo: u64 = 0
+    for i in 1..8 { hi = hi << 8 | hash[i].to_u64() }
+    for i in 8..16 { lo = lo << 8 | hash[i].to_u64() }
+    .Some(.V6(std.sys.Ipv6Addr { hi, lo }))
+}
+
+/// Another Hero: its address or its key, `:port` after it or not.
+pub fn read_overlay(target: str) -> Option<Target> {
+    let t = std.text.trim(target)
+    let who = t.clone()
+    let port: u64 = OVERLAY_PORT.to_u64()
+    let split: Option<u64> = if t.starts_with("[") { try t.find("]:") } else if t.len() > 65 { try t.find(":") } else { .None }
+    if split is .Some(at) {
+        let skip: u64 = if t.starts_with("[") { 1 } else { 0 }
+        port = std.num.parse_u64(t[at + skip + 1..t.len()]) ?? 0
+        who = t[0..at + skip].clone()
+    }
+    if port == 0 || port > 65535 { return .None }
+    let ip = if overlay_of_key(who) is .Some(x) { x } else if read_ip(who) is .Some(x) { x } else { return .None }
+    if !is_overlay(ip) { return .None }
+    .Some(.Tcp { host: ip.text(), port: port.to_u16(), tls: false })
+}
+
+/// `<service>` or `<hero>/<service>`.
+pub fn read_service(target: str) -> Option<(str, str)> {
+    let parts = target.split("/")
+    if parts.len() == 0 || parts.len() > 2 { return .None }
+    for p in parts { if p.is_empty() || !only(p, "_-") { return .None } }
+    if parts.len() == 1 { .Some((LOCAL, parts[0].clone())) } else { .Some((parts[0].clone(), parts[1].clone())) }
+}
+
+/// Letters, digits, and what `more` has.
+priv fn only(s: str, more: str) -> bool {
+    for b in std.bytes.of_str(s) {
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || std.bytes.of_str(more).contains(b)) { return false }
+    }
+    true
+}
+
+/// Whether a target is the router of this Hero, however it is written: it then has every service behind it.
+pub fn is_router(kind: proxy.proxy.TargetType, target: str) -> bool {
+    if kind == .RouterUi { return true }
+    if kind == .Socket {
+        let parts = target.split("/")
+        return parts.len() > 1 && parts[parts.len() - 2] == "hero_router" || parts.len() > 1 && parts[parts.len() - 2].ends_with(":hero_router")
+    }
+    if kind != .Http && kind != .Https { return false }
+    read_url(target) is .Some(.Tcp { host, port, .. }) && "$port" == ROUTER_PORT && means_here(host)
+}
+
+// ── what a door may be ──────────────────────────────────────────────────────
+
+/// What may not go on: the reason, for who wrote it.
+pub struct Wrong { pub why: str }
+
+priv fn wrong<T>(why: str) -> T fails { Wrong } { fail Wrong { why: why.clone() } }
+
+/// Headers a door may not set: they are of the connection, of one answer, or would give everybody the same cookie.
+priv const NOT_YOURS: [str; 13] = ["connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "content-length", "content-type", "content-encoding", "content-range", "location", "vary", "set-cookie"]
+
+pub struct Header { pub name: str, pub value: str }
+
+pub fn read_headers(raw: str) -> Vec<Header> fails { Wrong } {
+    let out: Vec<Header> = []
+    let size: u64 = 0
+    let n: u64 = 0
+    for line in raw.split("\n") {
+        n += 1
+        let l = std.text.trim(line)
+        if l.is_empty() { continue }
+        let at = l.find(":") catch { _ => return wrong("response_headers line $n: not 'Name: value'")? }
+        let name = std.text.trim(l[0..at]).lower()
+        let value = std.text.trim(l[at + 1..l.len()])
+        for b in std.bytes.of_str(name) { if !http.is_tchar(b) { return wrong("response_headers line $n: not a header name")? } }
+        for b in std.bytes.of_str(value) { if b != 9 && (b < 32 || b > 126) { return wrong("response_headers line $n: the value has a character that is not plain text")? } }
+        if name.is_empty() || value.is_empty() { return wrong("response_headers line $n: it needs a name and a value")? }
+        if is_one_of(NOT_YOURS, name) || name.starts_with("proxy-") { return wrong("response_headers line $n: a door may not set $name")? }
+        for h in out { if h.name == name { return wrong("response_headers line $n: $name is there already")? } }
+        size += l.len() + 1
+        out.push(Header { name, value })
+    }
+    if out.len() > 32 { return wrong("response_headers: ${out.len()} lines, and 32 is the most")? }
+    if size > 8193 { return wrong("response_headers: more than 8 KiB")? }
+    out
+}
+
+/// A list with commas, each entry once. None: it has nothing in it.
+priv fn read_list(field: str, raw: Option<str>) -> Option<Vec<str>> fails { Wrong } {
+    let given = raw ?? ""
+    if std.text.trim(given).is_empty() { return .None }
+    let out: Vec<str> = []
+    for e in given.split(",") {
+        let x = std.text.trim(e)
+        if x.is_empty() { return wrong("$field has an empty entry in '$given'")? }
+        if !out.contains(x) { out.push(x) }
+    }
+    .Some(out)
+}
+
+priv fn has(x: Option<str>) -> bool { if x is .Some(v) { !v.is_empty() } else { false } }
+
+/// Looks at a whole door, and puts what it can right. The same for each way in which a door is written.
+pub fn checked(given: proxy.proxy.DomainRoute) -> proxy.proxy.DomainRoute fails { Wrong } {
+    let d = given.clone()
+    d.domain = door_name(d.domain)
+    if d.domain.is_empty() { return wrong("domain is required")? }
+    for b in std.bytes.of_str(d.domain) { if b <= 32 || b >= 127 || b == 47 { return wrong("domain '${d.domain}' is not a name")? } }
+    d.target = std.text.trim(d.target)
+    if !has(d.strip_prefix) { d.strip_prefix = .None }
+    if !has(d.home_path) { d.home_path = .None }
+    if !has(d.unavailable_note) { d.unavailable_note = .None }
+    if !has(d.r#service) { d.r#service = .None }
+    if !has(d.notes) { d.notes = .None }
+    if d.auth_mode != .None && d.auth_mode != .Deny { return wrong("auth_mode '${word(d.auth_mode)}' is no longer served; use 'none' (open) or 'deny' (closed)")? }
+    d.path_prefix = good_prefix(d.path_prefix)?
+    if d.context is .Some(c) && (c < 0 || c > 65535) { return wrong("context $c is no vault: 0 to 65535")? }
+    if d.home_path is .Some(h) {
+        if !h.starts_with("/") || h.starts_with("//") || h.contains("\\") { return wrong("home_path '$h' is not a path on this name")? }
+        for b in std.bytes.of_str(h) { if b <= 32 || b >= 127 { return wrong("home_path: write what is not plain text as %XX")? } }
+    }
+    good_target(d)?
+    let lines = read_headers(d.response_headers ?? "")?
+    let given_lines = d.response_headers ?? ""
+    d.response_headers = if lines.is_empty() { .None } else { .Some(std.text.join([std.text.trim(l) for l in given_lines.split("\n") if !std.text.trim(l).is_empty()], "\n")) }
+    let services = read_list("allowed_services", d.allowed_services)?
+    d.allowed_services = .None
+    if services is .Some(all) {
+        if d.target_type != .RouterUi { return wrong("allowed_services only applies to target_type 'router_ui'")? }
+        for s in all { if !only(s, "_-.") { return wrong("allowed_services entry '$s' is not a service name (letters, digits, '_', '-', '.')")? } }
+        d.allowed_services = .Some(std.text.join(all, ","))
+    }
+    let methods = read_list("allowed_methods", d.allowed_methods)?
+    d.allowed_methods = .None
+    if methods is .Some(all) {
+        if d.target_type != .RouterUi && d.target_type != .HttpRpc { return wrong("allowed_methods only applies to target_type 'router_ui' or 'http_rpc'")? }
+        for m in all {
+            let p = m.split(".")
+            if p.len() != 3 || p[0].is_empty() || p[1].is_empty() || p[2].is_empty() || !only("${p[0]}${p[1]}", "_-") || p[2] != "*" && !only(p[2], "_-") {
+                return wrong("allowed_methods entry '$m' is not svc.domain.method or svc.domain.*")?
+            }
+            if d.target_type == .HttpRpc && read_service(d.target) is .Some((_, name)) && p[0] != name { return wrong("allowed_methods entry '$m' is not of '$name', the service of this door")? }
+        }
+        d.allowed_methods = .Some(std.text.join(all, ","))
+    }
+    if open_to_all(d) is .Some(why) { return wrong(why)? }
+    d
+}
+
+priv fn good_prefix(given: Option<str>) -> Option<str> fails { Wrong } {
+    let p = no_slash(std.text.trim(given ?? ""))
+    if p.is_empty() { return .None }
+    let .Some(c) = canonical(std.bytes.of_str(p)) else { return wrong("path_prefix '$p' is no path that a request can have")? }
+    if p.contains("?") || p.contains("#") { return wrong("path_prefix '$p' is a path only: no '?' or '#'")? }
+    if c != p { return wrong("path_prefix '$p' would never match: write '$c'")? }
+    .Some(p)
+}
+
+priv fn good_target(d: proxy.proxy.DomainRoute) fails { Wrong } {
+    let t = d.target
+    let strip = d.strip_prefix ?? ""
+    if d.browse && d.target_type != .Dir { return wrong("browse only applies to target_type 'dir'")? }
+    if d.rewrite is .Some(_) && d.target_type != .RouterUi { return wrong("rewrite only applies to target_type 'router_ui'")? }
+    match d.target_type {
+        .Dir => if !t.starts_with("/") { return wrong("a dir door needs an absolute folder, not '$t'")? },
+        .Redirect => if read_url(t) is .None { return wrong("a redirect door needs an absolute http(s) URL, not '$t'")? },
+        .Http => if !(read_url(t) is .Some(.Tcp { tls: false, .. })) { return wrong("an http door needs a URL as http://host:port, not '$t'")? },
+        .Https => if !(read_url(t) is .Some(.Tcp { tls: true, .. })) { return wrong("an https door needs a URL as https://host, not '$t'")? },
+        .Mycelium => if read_overlay(t) is .None { return wrong("a mycelium door needs an address in 400::/7 or a key of 64 hex, ':port' after it or not; not '$t'")? },
+        .HttpRpc | .Vfs => if read_service(t) is .None { return wrong("'$t' is not <service> or <hero>/<service>")? },
+        .Socket => if t.is_empty() || t.contains("..") { return wrong("a socket door needs a socket, as hero_x/rpc.sock")? },
+        .RouterUi => match d.rewrite {
+            .Some(.Segment) => { let s = std.text.trim_matches(strip, "/"); if s.is_empty() || s.contains("/") { return wrong("rewrite 'segment' needs one path segment in strip_prefix, as 'admin'; not '$strip'")? } },
+            .Some(.Api) => if !strip.is_empty() { return wrong("rewrite 'api' passes paths on as they are: strip_prefix must be empty")? },
+            .Some(.MountAll) => if no_slash(strip).is_empty() { return wrong("rewrite 'mount_all' needs a path in strip_prefix, as '/local/hero_code/web'")? },
+            _ => (),
+        },
+    }
+}
+
+/// PROXY-DOOR-01: a public name never leads to the whole router, for that has every service behind it. Why this door
+/// does, if it does. Looked at when a door is written, and again at each request.
+pub fn open_to_all(d: proxy.proxy.DomainRoute) -> Option<str> {
+    if !d.enabled || d.auth_mode != .None || means_here(d.domain) || !is_router(d.target_type, d.target) { return .None }
+    let strip = d.strip_prefix ?? ""
+    let prefix = prefix_of(d)
+    let good = if d.target_type == .RouterUi {
+        has(d.allowed_services) || d.rewrite is .Some(.MountAll) && names_service(strip)
+    } else {
+        prefix == GUEST && strip.is_empty() || strip.is_empty() && names_service(prefix) || !strip.is_empty() && covers(no_slash(strip), prefix) && names_service(without(prefix, strip))
+    }
+    if good { return .None }
+    .Some("'${d.domain}' is a public name, and this door would give everybody every service of this Hero. Name what is public: a path_prefix '/local/<service>/<surface>', or a router_ui door with allowed_services; close the rest of the name with auth_mode 'deny'")
+}

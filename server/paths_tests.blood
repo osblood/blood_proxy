@@ -1,0 +1,60 @@
+namespace proxy
+
+priv fn canon(s: str) -> str { canonical(std.bytes.of_str(s)) ?? "refused" }
+
+test "a path has one spelling" {
+    assert canon("/%6dessages") == "/messages"
+    assert canon("/a%20b") == "/a%20b"
+    assert canon("/a%c3%a9") == "/a%C3%A9"
+    assert canon("/aé") == "/a%C3%A9"
+    assert canon("/a/") == "/a/"
+    assert canon("/") == "/"
+}
+
+test "a path that can be read in two ways is refused" {
+    for bad in ["", "*", "a", "/a%2fb", "/a%5Cb", "/a\\b", "/a/../b", "/a/%2e%2e/b", "/%2E", "/a//b", "//", "/a%00", "/a%", "/a%4", "/a%zz", "/a%ff"] {
+        assert canon(bad) == "refused"
+    }
+}
+
+test "a prefix ends where a segment ends" {
+    assert covers("/a/b", "/a/b") && covers("/a/b", "/a/b/c") && !covers("/a/b", "/a/bc") && covers("/", "/x")
+    assert covers(GUEST, "/p_foo") && !covers(GUEST, "/p")
+    assert without("/a/b/c", "/a/b") == "/c" && without("/a/b", "/a/b") == "/" && without("/a/bc", "/a/b") == "/a/bc" && without("/x", "") == "/x"
+}
+
+test "only a whole guest name is one" {
+    assert is_guest("/p_d75d69a5") && is_guest("/p_d75d69a5/ui/x")
+    for bad in ["/p_", "/p_foo", "/p_D75D69A5", "/p_d75d69a5x", "/p_d75d69a"] { assert !is_guest(bad) }
+}
+
+priv fn mounted_at(path: str, root: str) -> str { rewrite(path, .Mount { root: root.clone() }).path }
+
+test "mount puts its root before all but what the router knows" {
+    let root = "/local/hero_code/ui"
+    assert mounted_at("/", root) == "/local/hero_code/ui/"
+    assert mounted_at("/assets/a.js", root) == "/local/hero_code/ui/assets/a.js"
+    assert mounted_at("/local/hero_db/api/main/rpc", root) == "/local/hero_db/api/main/rpc"
+    assert mounted_at("/api/main/rpc", root) == "/local/hero_code/api/main/rpc"
+    assert mounted_at("/local/hero_db", root) == "/local/hero_db"
+    assert mounted_at("/x", "") == "/x"
+    let other = rewrite("/local/hero_db/ui/x", .Mount { root: root.clone() })
+    assert other.path == "/local/hero_db/ui/x" && other.prefix is .None
+}
+
+test "the other shapes" {
+    let i = rewrite("/hero_db/x/y", .Insert { segment: "admin" })
+    assert i.path == "/hero_db/admin/x/y" && (i.prefix ?? "") == "/hero_db"
+    assert rewrite("/hero_db", .Insert { segment: "admin" }).path == "/hero_db/admin"
+    assert rewrite("/hero_db/api/main/rpc", .Api).path == "/local/hero_db/api/main/rpc"
+    assert rewrite("/far/hero_db/api/main/rpc", .Api).path == "/far/hero_db/api/main/rpc"
+    assert rewrite("/api/x", .MountAll { root: "/local/hero_code/web/" }).path == "/local/hero_code/web/api/x"
+}
+
+test "whom a path is for" {
+    assert addressed(.Insert { segment: "admin" }, "/hero_db/admin/x") == "hero_db"
+    assert addressed(.Api, "/local/hero_db/api/main/rpc") == "hero_db"
+    assert stays_here(.Api, "/local/a/api/b/rpc") && !stays_here(.Api, "/far/a/api/b/rpc")
+    assert stays_here(.Mount { root: "/far/a/ui" }, "/far/a/api/b/rpc")
+    assert names_service("/local/hero_db/ui") && !names_service("/local/api") && !names_service("/far/hero_db") && !names_service("/local")
+}

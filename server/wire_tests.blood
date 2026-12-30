@@ -1,0 +1,93 @@
+namespace proxy
+
+/// What a body gives when it comes in pieces of `step` bytes: its content, and what is left after it.
+priv fn read(b: Body, text: str, step: u64) -> str {
+    let body = b.clone()
+    let (rx, out) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let raw = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < raw.len() {
+        let n = if i + step > raw.len() { raw.len() } else { i + step }
+        rx.push_bytes(raw.view_of()[i..n])
+        body.take(mut rx, mut out) catch { _ => return "garbled" }
+        i = n
+    }
+    "${out.to_str() ?? ""}|${rx.to_str() ?? ""}|${if body.is_done() { "done" } else { "more" }}"
+}
+
+test "a body ends where it says, in pieces of any size" {
+    for step: u64 in 1..9 {
+        assert read(body_chunked(), "5\r\nhello\r\nA;x=1\r\n0123456789\r\n0\r\nT: 1\r\n\r\nNEXT", step) == "hello0123456789|NEXT|done"
+        assert read(body_length(5), "helloNEXT", step) == "hello|NEXT|done"
+        assert read(body_to_the_end(), "hello", step) == "hello||more"
+        assert read(body_chunked(), "5\r\nhel", step) == "hel||more"
+    }
+}
+
+test "what others may read in another way is refused" {
+    for bad in ["5\nhello", "g\r\n", "\r\n", "-1\r\n", "5 \r\nhello\r\n", "5\r\nhelloXX", "fffffffffffff\r\n", "0x5\r\nhello\r\n"] { assert read(body_chunked(), bad, 64) == "garbled" }
+}
+
+test "a chunk is what it was" {
+    let out = std.bytes.Bytes.new()
+    for n in [1u64, 15, 16, 255, 4096, 70000] { push_chunk(mut out, Vec.filled(n, 97u8)) }
+    push_chunk(mut out, [])
+    out.push_str(LAST_CHUNK)
+    let (body, got) = (body_chunked(), std.bytes.Bytes.new())
+    body.take(mut out, mut got) catch { _ => () }
+    assert body.is_done() && out.is_empty() && got.len() == 1 + 15 + 16 + 255 + 4096 + 70000
+}
+
+priv fn answer_of(text: str) -> Option<Answer> {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str(text)
+    take_answer(mut rx) catch { _ => return .Some(Answer { status: 0, headers: [], length: .None, chunked: false }) }
+}
+
+test "the head of an answer" {
+    assert answer_of("HTTP/1.1 200 OK\r\nA: 1\r\n") is .None
+    assert (answer_of("HTTP/1.1 200\r\nContent-Length: 5\r\nSet-Cookie: a\r\nSet-Cookie: b\r\n\r\nhello") is .Some(a) && a.status == 200 && (a.length ?? 0) == 5 && a.headers.len() == 3 && a.headers[1].name == "set-cookie")
+    for bad in ["HTTP/2 200 OK\r\n\r\n", "nonsense\r\n\r\n", "HTTP/1.1 200 OK\r\nA b: 1\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n", "HTTP/1.1 999 X\r\n\r\n"] {
+        assert (answer_of(bad) is .Some(a) && a.status == 0)
+    }
+}
+
+test "no line break gets in a head" {
+    let out = std.bytes.Bytes.new()
+    push_header(mut out, "a", "b\r\nset-cookie: x")
+    assert out.is_empty()
+}
+
+/// `status` of a head that is refused, 0 for one that is good, 1 for one that is not whole.
+priv fn heard(text: str) -> u64 {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str(text)
+    let scan: u64 = 0
+    let got = take_request(mut rx, mut scan) catch { Declined { status } => return status.to_u64() }
+    if got is .Some(_) { 0 } else { 1 }
+}
+
+test "a request" {
+    let rx = std.bytes.Bytes.new()
+    let scan: u64 = 0
+    let text = "\r\nPROPFIND /a?b HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 3\r\n\r\nabcGET"
+    let got: Option<Request> = .None
+    // It comes one byte at a time, as from a slow line.
+    for b in std.bytes.of_str(text) {
+        rx.push_byte(b)
+        if got is .None { got = take_request(mut rx, mut scan) catch { _ => .None } }
+    }
+    assert (got is .Some(r) && r.ask.method == "PROPFIND" && r.ask.target == std.bytes.of_str("/a?b") && r.keep && r.waits && r.body.left == 3)
+    assert (rx.to_str() ?? "") == "abcGET"
+}
+
+test "requests that two programs could read in two ways are refused" {
+    let h = "Host: x\r\n"
+    assert heard("GET / HTTP/1.1\r\n$h\r\n") == 0 && heard("GET / HTTP/1.0\r\n\r\n") == 0 && heard("GET / HTTP/1.1\r\n$h") == 1
+    for bad in [
+        "GET / HTTP/1.1\r\n\r\n", "GET / HTTP/1.1\r\n${h}Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n", "GET / HTTP/1.1\r\n${h}Content-Length: 1\r\nContent-Length: 1\r\n\r\n",
+        "GET / HTTP/1.1\r\n${h}Content-Length: +1\r\n\r\n", "GET / HTTP/1.1\r\n${h}Transfer-Encoding: xchunked\r\n\r\n", "GET / HTTP/1.1\r\n${h}Transfer-Encoding : chunked\r\n\r\n",
+        "GET / HTTP/1.1\r\n${h}A: b\r\n c\r\n\r\n", "GET / HTTP/1.1\r\n${h}A: b\nX: c\r\n\r\n", "GET  / HTTP/1.1\r\n$h\r\n", "GET /a b HTTP/1.1\r\n$h\r\n", "G(T / HTTP/1.1\r\n$h\r\n", "GET / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n",
+    ] { assert heard(bad) == 400 }
+    assert heard("GET / HTTP/3.0\r\n$h\r\n") == 505 && heard("GET / HTTP/1.1\r\n${h}Expect: x\r\n\r\n") == 417
+}

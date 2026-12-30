@@ -1,0 +1,18 @@
+/// The one program of the service: its server and its command line.
+Package {
+    name: "proxy"
+    entry: "proxy.main"
+    // services/<name> in the program: gen/carried.c is made by `make gen`. `hero_visitor_*`: see visitor.c.
+    ffi: Ffi { symbols: ["hero_carried_*", "hero_visitor_*"], common: Link { c_sources: ["gen/carried.c", "visitor.c"], include_dirs: ["gen"] } }
+    deps: [
+        Dep { name: "rpcbin" },
+        Dep { name: "command_line" },
+        Dep { name: "webrpc", caps: [.Clock, .Fs, .Net, .Random] },
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] },
+        Dep { name: "sql", source: .Blood, caps: [.Clock] },
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "tls", source: .Blood, caps: [.Fs] },
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] },
+    ]
+}
