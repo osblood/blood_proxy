@@ -35,7 +35,7 @@ Each open door with a public name gets a certificate of Let's Encrypt, and it is
 
 ## How far it is
 
-The website [bloodos.twin.tf](https://bloodos.twin.tf/) goes through it, with the Rust proxy before it for `https`. What is missing, or needs care:
+The website [bloodos.twin.tf](https://bloodos.twin.tf/) and four other sites go through it since 30 December 2026, with `https` and certificates. What is missing, or needs care:
 
 - **Certificates were tested against Let's Encrypt staging; no production certificate was asked for yet.** The test in this repo uses Pebble, their small test server.
 - **The TLS is AWS-LC, a library in C that is much used. The code of Blood that connects to it is new, and nobody has audited it.** It is used by `--certificates` and by doors to an `https` server. Behind a gateway that has the certificate it is not used.

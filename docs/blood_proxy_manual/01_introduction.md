@@ -25,7 +25,7 @@ It is a Hero service as any other: one program, its methods on one socket, and i
 
 ## How far it is
 
-It is new, and it is in use: the website [bloodos.twin.tf](https://bloodos.twin.tf/) goes through it, with the Rust proxy before it for `https`.
+It is new, and it is in use: the website [bloodos.twin.tf](https://bloodos.twin.tf/) and four other sites go through it since 30 December 2026, with `https` and certificates.
 
 | Works | Not yet, or with care |
 |---|---|
