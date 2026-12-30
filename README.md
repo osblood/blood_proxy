@@ -1,6 +1,6 @@
 # blood_proxy
 
-**The web entrance of a Hero: it gives web addresses to services, folders, web servers and other Heroes, and lets every visitor in as a stranger.** The program is `hproxy`, written in Blood. It is the port of the Rust [hero_proxy](https://forge.ourworld.tf/lhumina_code/hero_proxy): the same contract, the same method ids, and the same answers but for [what we chose otherwise](docs/blood_proxy_manual/10_what_differs.md).
+**The web entrance of a Hero: it gives web addresses to services, folders, web servers and other Heroes, and lets every visitor in as a stranger.** The program is `hproxy`, written in Blood. It is the port of the Rust `hero_proxy`: the same contract, the same method ids, and the same answers but for [what we chose otherwise](docs/blood_proxy_manual/10_what_differs.md).
 
 You want it when something on your Hero needs a name on the web. One command opens the door, and it works at once: no configuration file, no restart.
 
