@@ -7,7 +7,7 @@ Listener = {
   auto_start:              bool # bind on startup
   notes?:                  str
   tls?:                    ListenerTls # ?=cleartext
-  tls_terminated_upstream: bool # behind TLS front; https scheme for URLs/cookies, no X-Hero-Source
+  tls_terminated_upstream: bool # a front holds the certificate: visitors came over https
 }
 
 ListenerStatus = {

@@ -1,27 +1,17 @@
 O:
 format      = "hero.service/1"
 name        = "hero_proxy"
-title       = "Hero Proxy"
-line        = "Give services a web address, with open or denied doors"
-description = "HTTP reverse proxy for Hero services — scans Unix sockets and routes requests."
-status      = "ok"
+title       = "Proxy"
+line        = "Gives services a web address"
+description = "The web entrance of a Hero: it maps names to services, opens or closes each door, and passes every visitor on as somebody nobody knows."
+status      = "construction"
+tags        = []
 
 [[programs]]
-name = "hero_proxy"
+name = "hproxy"
 kind = "daemon"
-dir  = "crates/hero_proxy_server"
-
-[[uis]]
-name  = "ui"
-kind  = "dioxus"
-dir   = "crates/hero_proxy_ui"
-title = "Hero Proxy"
-
-[[uis]]
-name  = "admin"
-kind  = "dioxus"
-dir   = "crates/hero_proxy_admin"
-title = "Hero Proxy"
+dir  = "server"
+line = "The server (--server) and the command line."
 
 [run]
-args        = ["--server"]
+args = ["--server"]

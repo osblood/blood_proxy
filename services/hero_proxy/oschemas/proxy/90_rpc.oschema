@@ -1,4 +1,4 @@
-# hero_proxy.proxy — custom RPCs (admin-only writes & secret reads; -32001 Forbidden/-32002 NotFound/-32602 InvalidParams/-32603 Internal)
+# hero_proxy.proxy — own methods
 
 service HeroProxyService {
   version:     "0.2.0"
@@ -31,8 +31,8 @@ service HeroProxyService {
   diag_run()                    -> [DiagTest]
   diag_port_check(ports: [u64]) -> [u64]        # admin; at most 64; TCP 127.0.0.1 (300ms each; ignores outside 1..=65535)
 
-  # ── settings & access ──────────────────────────────────────────────────────
-  settings_get(key: str)                                     -> Setting error: Forbidden                                         # admin; unknown key=""
-  settings_set(params: SettingsSet)                          -> Setting error: Forbidden | InvalidParams                         # admin
-  settings_list()                                            -> [Setting] error: Forbidden                                       # admin
+  # ── settings ───────────────────────────────────────────────────────────────
+  settings_get(key: str)             -> Setting error: Forbidden                 # admin; unknown key=""
+  settings_set(params: SettingsSet)  -> Setting error: Forbidden | InvalidParams # admin
+  settings_list()                    -> [Setting] error: Forbidden               # admin
 }

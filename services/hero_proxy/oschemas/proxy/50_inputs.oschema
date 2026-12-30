@@ -10,7 +10,7 @@ DomainAdd = {
   home_path?:        str
   unavailable_note?: str
   response_headers?: str         # newline "Name: val"
-  https_redirect?:   bool        # inert; ?=false
+  https_redirect?:   bool        # ?=false
   auth_mode?:        AuthMode    # ?="none"
   browse?:           bool        # ?=false
   enabled?:          bool        # ?=true

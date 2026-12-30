@@ -1,10 +1,8 @@
-# hero_proxy.proxy — Setting [rootobject] & system RPC outputs (Setting reads admin-only)
+# hero_proxy.proxy — settings; reads are admin-only
 
 # Setting [rootobject]
-# Known keys: owner_context_migrated (the owner-context hold marker)
+# trusted_upstreams=csv of IPs whose X-Forwarded-For/-Proto are believed
 Setting = {
   key:   str # unique
   value: str
 }
-
-

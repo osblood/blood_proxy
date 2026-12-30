@@ -1,6 +1,6 @@
 # hero_proxy.proxy — RPC error shapes
 
-# JSON-RPC -32001 (admin-only write or secret read)
+# JSON-RPC -32001
 Forbidden = {
   message: str
 }
@@ -10,12 +10,12 @@ NotFound = {
   message: str
 }
 
-# JSON-RPC -32602 (validation / conflict)
+# JSON-RPC -32602
 InvalidParams = {
   message: str
 }
 
-# JSON-RPC -32603 (partial write; import worker woken)
+# JSON-RPC -32603
 Internal = {
   message: str
 }
