@@ -1,0 +1,10 @@
+image = "localhost/test_communicator_box"
+tag = "1"
+network = "test_blood_proxy_perf_net"
+rust = "test_blood_proxy_perf_rust"
+blood = "test_blood_proxy_perf_blood"
+# hproxy, load and measure.sh are taken from this checkout; the others are those installed.
+repo = "/home/builder/hero/code/blood_proxy"
+bin = "/home/builder/hero/bin"
+# Seconds of one run. Each case has eight of each proxy, in turns.
+seconds = "1"

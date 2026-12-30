@@ -1,0 +1,23 @@
+# One box with both proxies, before the same router, the same services and the same doors.
+flow blood_proxy_both_box "A box with both proxies"
+input image: string
+input tag: string
+input network: string
+input box: string
+input repo: string
+input bin: string
+
+old = blood_proxy_e2e_down(boxes=[box], network=network)
+net = hero_system_sal.container.network_create(req={name=network, internal=true, labels={'test': 'blood_proxy'}})
+    label "A network without a way out"
+    after old
+    no retry
+
+here = repo + '/integration_tests/e2e/both_proxies/'
+programs = ['hero_proc', 'hero_router', 'hero_foundry', 'hero_proxy', 'hpub'].map(p, p + '=' + bin + '/' + p) + ['hproxy=' + repo + '/target/hproxy', 'box.sh=' + here + 'box.sh', 'upstream.py=' + here + 'upstream.py', 'lab=' + here + 'lab.sh', 'compare.py=' + repo + '/compatibility_test/compare.py', 'kinds.py=' + repo + '/compatibility_test/kinds.py']
+
+b = blood_proxy_e2e_box(box=box, image=image + ':' + tag, network=network, processors='0-15', programs=programs)
+    after net
+up = blood_proxy_e2e_sh(box=box, script='box.sh start; box.sh doors')
+    after b
+output said = up.stdout

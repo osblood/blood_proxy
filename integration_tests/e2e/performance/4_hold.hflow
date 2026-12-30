@@ -1,0 +1,8 @@
+# Many visitors who asked once and then stay, as browsers do: what they cost.
+flow blood_proxy_perf_hold "Two thousand visitors who do nothing"
+input rust: string
+input blood: string
+r = blood_proxy_e2e_sh(box=rust, script='measure.sh hold rust 2000')
+b = blood_proxy_e2e_sh(box=blood, script='measure.sh hold blood 2000')
+    after r
+output lines = r.stdout + '\n' + b.stdout

@@ -1,0 +1,31 @@
+# Two boxes that differ in the proxy only. Behind both: the router of this machine, and the same small web server.
+flow blood_proxy_perf_boxes "Two boxes: one with each proxy"
+input image: string
+input tag: string
+input network: string
+input rust: string
+input blood: string
+input repo: string
+input bin: string
+
+old = blood_proxy_e2e_down(boxes=[rust, blood], network=network)
+
+net = hero_system_sal.container.network_create(req={name=network, internal=true, labels={'test': 'blood_proxy'}})
+    label "A network without a way out"
+    after old
+    no retry
+
+common = ['hero_proc=' + bin + '/hero_proc', 'hero_router=' + bin + '/hero_router', 'hero_foundry=' + bin + '/hero_foundry', 'load=' + repo + '/target/load', 'measure.sh=' + repo + '/integration_tests/e2e/performance/measure.sh']
+
+r = blood_proxy_e2e_box(box=rust, image=image + ':' + tag, network=network, processors='2-7,10-15', programs=common + ['hero_proxy=' + bin + '/hero_proxy'])
+    after net
+b = blood_proxy_e2e_box(box=blood, image=image + ':' + tag, network=network, processors='2-7,10-15', programs=common + ['hproxy=' + repo + '/target/hproxy'])
+    after net
+
+r_up = blood_proxy_e2e_sh(box=rust, script='measure.sh start hero_proxy')
+    after r
+b_up = blood_proxy_e2e_sh(box=blood, script='measure.sh start hproxy')
+    after b, r_up
+
+output rust_start = r_up.stdout
+output blood_start = b_up.stdout

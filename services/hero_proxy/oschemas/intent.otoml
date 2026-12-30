@@ -2,28 +2,25 @@ O:
 format  = "hero.intent/1"
 level   = "module"
 module  = "hero_proxy"
-summary = "HTTP/HTTPS reverse proxy for Hero services — scans Unix sockets and routes requests"
-source_hash = "sha256:606539060146226c6b1541a086990594fafea9b461537805edaddf9fa77a8875"
+summary = "The web entrance of a Hero: which name leads to what, and where it listens"
 
 purposes = [
-  "add a route to hero_proxy for my backend service",
-  "restart hero_proxy to apply new SSL certificate",
-  "set up hero_proxy with OIDC authentication",
-  "configure hero_proxy to proxy hero_communicator",
-  "how do I add a new domain to hero_proxy?",
-  "why is hero_proxy returning a 502 error?",
-  "what authentication methods does hero_proxy support?",
-  "connections through hero_proxy are timing out",
-  "hero_proxy returns 401 even with valid credentials",
-  "my service behind hero_proxy is returning 503 errors",
-  "expose my internal service through hero_proxy",
-  "require OIDC login for all hero_proxy routes",
-  "what does hero_proxy do in the Hero stack?",
-  "get started with hero_proxy as a reverse proxy",
-  "check hero_proxy status and active routes",
-  "update hero_proxy configuration without restart",
-  "route API calls to hero_agent through hero_proxy",
-  "view hero_proxy routes in the admin UI",
-  "script adding routes to hero_proxy during deployment",
-  "automate hero_proxy restart when new Unix sockets appear",
+  "give my service a web address",
+  "put a website on a domain name with hero_proxy",
+  "which web addresses does this Hero have",
+  "what is behind shop.example.com",
+  "why does my domain name say 404",
+  "visitors get 503 on my web address",
+  "close a web address without deleting it",
+  "serve a folder of files on a domain name",
+  "send visitors of the old address to the new one",
+  "show the pages of a service to everybody",
+  "make a service reachable from outside this machine",
+  "let the proxy listen on port 8080",
+  "nothing listens on the web port",
+  "close a service to visitors while I repair it",
+  "check that the proxy works",
+  "believe the gateway that stands before the proxy",
+  "forward a domain name to another Hero over Mycelium",
+  "read files of a service in the browser",
 ]

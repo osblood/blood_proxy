@@ -13,3 +13,6 @@ contract-ids: gen ## Say which method ids differ from those of ../hero_proxy
 .PHONY: vfs
 vfs: ## Make lib/vfs again from the contract that every service with files has
 	@../blood_oschema/target/bin/oschema gen ../hero_lib_osis/services/vfs/oschemas vfs lib/vfs vfs && rm -f lib/vfs/vfs_live.blood
+
+# Both proxies in one container, and the same requests to each.
+COMPAT_CMD = $(MAKE) --no-print-directory -C integration_tests/e2e both

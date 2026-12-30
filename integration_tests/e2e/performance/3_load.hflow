@@ -1,0 +1,36 @@
+# Requests per second, time per answer, processor time and memory, for each case on both proxies in turns: Rust, Blood,
+# Blood, Rust, and that four times. What else the machine does then hits both alike.
+flow blood_proxy_perf_load "The same load on both proxies"
+input rust: string
+input blood: string
+input seconds: string
+
+cases = ['small 1', 'small 8', 'small 64', 'small 256', 'socket 8', 'new 8', 'answer_64k 8', 'answer_1m 8', 'body_64k 8', 'text_20k 8', 'file_4k 8', 'file_1m 8', 'redirect 8', 'api 8']
+
+first = each cases -> case_pair(rust=rust, blood=blood, what=item, seconds=seconds)
+    label "First round"
+    parallel 1
+    max 20
+second = each cases -> case_pair(rust=rust, blood=blood, what=item, seconds=seconds)
+    label "Second round"
+    after first
+    parallel 1
+    max 20
+
+output rounds = [first, second]
+
+flow case_pair "One case on both proxies, twice in turns"
+input rust: string
+input blood: string
+input what: string
+input seconds: string
+a = blood_proxy_e2e_sh(box=rust, script='measure.sh run rust ' + what + ' ' + seconds)
+b = blood_proxy_e2e_sh(box=blood, script='measure.sh run blood ' + what + ' ' + seconds + '; measure.sh run blood ' + what + ' ' + seconds)
+    after a
+c = blood_proxy_e2e_sh(box=rust, script='measure.sh run rust ' + what + ' ' + seconds + '; measure.sh run rust ' + what + ' ' + seconds)
+    after b
+d = blood_proxy_e2e_sh(box=blood, script='measure.sh run blood ' + what + ' ' + seconds + '; measure.sh run blood ' + what + ' ' + seconds)
+    after c
+e = blood_proxy_e2e_sh(box=rust, script='measure.sh run rust ' + what + ' ' + seconds)
+    after d
+output lines = a.stdout + '\n' + b.stdout + '\n' + c.stdout + '\n' + d.stdout + '\n' + e.stdout

@@ -1,7 +1,7 @@
 /// The files of a folder, for a door of the type `dir`.
 namespace proxy
 
-priv const PIECE_OF_FILE: u64 = 262_144
+priv const PIECE_OF_FILE: u64 = 131_072
 priv const MOST_SQUEEZED: u64 = 8_388_608
 
 /// What of a file is asked for.

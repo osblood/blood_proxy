@@ -1,0 +1,27 @@
+O:
+format = "hero.happ/1"
+name   = "proxy"
+id     = "hero.proxy"
+title  = "Proxy"
+line   = "The web addresses of this Hero: which name leads to what, and where it listens."
+stage  = "test"
+entry  = "views/main.hview"
+icon   = "globe"
+group  = "Platform"
+core   = false
+tick   = true
+
+[needs]
+services   = ["blood_proxy"]
+rpc        = ["blood_proxy.proxy.*"]
+streams    = []
+flows      = []
+store_mb   = 1
+mutating   = true
+books      = false
+rents      = false
+privileged = false
+
+[limits]
+memory_mb      = 64
+fuel_per_event = 2000000000

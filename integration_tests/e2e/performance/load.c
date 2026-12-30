@@ -87,6 +87,7 @@ static void *serving(void *x) {
       Peer *p = all[i].data.ptr; if (serve_peer(p) < 0) { close(p->fd); free(p); }
     }
   }
+  return 0;
 }
 static int serve(int port, const char *path) {
   text = malloc(MOST); bytes = malloc(MOST); uint32_t r = 1;

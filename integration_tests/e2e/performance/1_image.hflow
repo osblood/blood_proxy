@@ -1,5 +1,5 @@
 # The base image, shared by all repos.
-flow blood_proxy_e2e_one_image "The base image is there"
+flow blood_proxy_perf_image "The base image is there"
 input image: string
 input tag: string
 made = blood_proxy_e2e_image(repo=image, tag=tag)

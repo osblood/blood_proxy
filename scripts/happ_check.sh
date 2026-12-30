@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 router=${PATH_SOCKETS:-$HOME/hero/var/sockets}/local/hero_router/rpc.sock
 for happ in services/*/happs/*/; do
-    service=$(basename "$(dirname "$(dirname "$happ")")")
+    service=blood_proxy
     mkdir -p "$happ/views/contracts"
     for d in $(sed -n "s/.*use $service\.\([a-z_]*\)$/\1/p" "$happ"views/*.hview | sort -u); do
         # Only when it runs here; else the copy in the repo is used.

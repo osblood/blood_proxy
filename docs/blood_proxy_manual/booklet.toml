@@ -1,0 +1,18 @@
+title    = "Proxy Manual"
+subtitle = "Give services a web address: doors, listeners, calls and recipes of blood_proxy"
+author   = "Hero Team"
+date     = "December 2026"
+template = "clean-eu"
+formats  = ["pdf", "ebook"]
+
+[input]
+sort      = "alphabetical"
+recursive = true
+
+[toc]
+enabled = true
+depth   = 2
+
+[headings]
+auto_number  = true
+number_depth = 2

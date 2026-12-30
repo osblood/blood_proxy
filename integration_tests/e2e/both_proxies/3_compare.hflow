@@ -1,0 +1,8 @@
+# The same requests to both. A difference that is not on purpose fails the test; those that are stand in the two files.
+flow blood_proxy_both_compare "The same answers from both"
+input box: string
+a = blood_proxy_e2e_sh(box=box, script='python3 /opt/hero/bin/compare.py http://127.0.0.1:8080 http://127.0.0.1:8081 box')
+b = blood_proxy_e2e_sh(box=box, script='python3 /opt/hero/bin/kinds.py http://127.0.0.1:8080 http://127.0.0.1:8081')
+    after a
+output requests = a.stdout
+output kinds = b.stdout
