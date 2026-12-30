@@ -179,7 +179,7 @@ priv fn missing(name: str, open: Vec<proxy.proxy.Listener>) -> Option<str> needs
 }
 
 pub fn keep_certificates()
-    needs { Certs, Floor, Keeper, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
+    needs { tls.Tls, Certs, Floor, Keeper, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
 {
     while !Floor.is_over() {
         try { look_after(Certs.folder(), Certs.authority())? } catch {
@@ -192,7 +192,7 @@ pub fn keep_certificates()
 }
 
 priv fn look_after(folder: str, authority: str)
-    needs { Certs, Floor, Keeper, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault, std.sys.IoError, std.tasks.Cancelled }
+    needs { tls.Tls, Certs, Floor, Keeper, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault, std.sys.IoError, std.tasks.Cancelled }
 {
     let ids = [s.clone() for (s, _) in Keeper.open()]
     let open = [l.clone() for l in store.all<proxy.proxy.Listener>()? if is_one_of(ids, l.sid ?? "")]
@@ -241,7 +241,7 @@ priv fn second_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 
 
 /// From the question to the files on the disk. `near`: the authority is on this network, in a test.
 priv fn ask_for(mut h: Held, place: str, directory: str, near: bool)
-    needs { Certs, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks } fails { Wrong, std.sys.IoError, std.tasks.Cancelled }
+    needs { tls.Tls, Certs, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks } fails { Wrong, std.sys.IoError, std.tasks.Cancelled }
 {
     let had = read_key("$place/account.pem")
     let key = had ?? new_key()?

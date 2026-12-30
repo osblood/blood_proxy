@@ -79,33 +79,46 @@ priv fn answer_calls(server: rpcbin.Server, bus: rpcbin.Bus, watch: std.sys.Sign
 priv struct CertificatePlace { priv folder: str, priv authority: str }
 
 @derive(Copy)
-priv enum Beside { Tls, Talk, Certificates }
+priv enum Role { Work, Disk, Relay, Tls, Talk, Certificates }
 
-/// What runs beside the relay.
-priv fn beside(what: Beside, ear: i32)
-    needs { Front, Certs, Floor, Keeper, Talks, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
+/// What task `i` does: one each of the first four, then the loops for TLS, and workers for the rest.
+priv fn role_of(i: u64, fronts: u64) -> Role {
+    if i == 0 { .Relay } else if i == 1 { .Talk } else if i == 2 { .Disk } else if i == 3 { .Certificates } else if i < 4 + fronts { .Tls } else { .Work }
+}
+
+/// One task of the server, until it is over. `first`: the rows as the relay begins with them.
+priv fn play(role: Role, ear: i32, first: World)
+    needs { tls.Tls, Front, Certs, Floor, Keeper, Talks, Behind, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
 {
     try {
-        match what { .Tls => front(ear)?, .Talk => talk(ear)?, .Certificates => keep_certificates() }
+        match role {
+            .Work => work(),
+            .Disk => store.keep_on_disk(),
+            .Relay => relay(first, ear)?,
+            .Tls => front(ear)?,
+            .Talk => talk(ear)?,
+            .Certificates => keep_certificates(),
+        }
     } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("a task ended: $kind") }
 }
 
 /// The tasks: the workers, the loops, and the one that brings rows to the disk. They end with the server.
 priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, waiting: std.sync.Channel<Talk>, busy: view std.sync.Atomic<u64>, talking: view std.sync.Atomic<u64>, over: view std.sync.Atomic<bool>, said: view std.sync.Atomic<u64>, kept: view std.sync.Mutex<Holding>, cabinet: view std.sync.Mutex<Cabinet>, guests: std.sync.Channel<Guest>, turn: view std.sync.Atomic<u64>, bells: Vec<Bell>, place: CertificatePlace, sessions: view std.sync.Mutex<Map<str, Kept>>, for_relay: Bell, for_talk: Bell, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
-    needs { Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { tls.Tls, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { rpcbin.Fault }
 {
     provide { Floor.On(orders, jobs, busy, WORKERS, for_relay.ring, over, said), Talks.On(waiting, talking, for_talk.ring), Behind.On(sockets, sessions), Keeper.On(sockets, openrpc, kept), Certs.On(place.folder, place.authority, cabinet), Front.On(guests, turn, bells) } {
         let first = world_now()?
         scope {
             let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..WORKERS { tasks.push_linear(fork { work() }) }
-            tasks.push_linear(fork { store.keep_on_disk() })
-            tasks.push_linear(fork { relay(first, for_relay.ear) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("the loop ended: $kind") } })
-            // In one loop: Blood 0.0.26 does not take one more `fork` of its own here.
-            for i in 0..bells.len() + 2 {
-                let ear = if i < bells.len() { bells[i].ear } else { for_talk.ear }
-                tasks.push_linear(fork { beside(if i < bells.len() { .Tls } else if i == bells.len() { .Talk } else { .Certificates }, ear) })
+            // From one `fork`: Blood 0.0.28 refuses several with this many services ("UseUninit" in a release build).
+            // The task gets a number: an enum would be borrowed from here.
+            let ears: Vec<i32> = [for_relay.ear, for_talk.ear, 0, 0]
+            for b in bells { ears.push(b.ear) }
+            for i in 0..ears.len() + WORKERS {
+                let ear = if i < ears.len() { ears[i] } else { 0 }
+                let fronts = bells.len()
+                tasks.push_linear(fork { play(role_of(i, fronts), ear, first) })
             }
             open_all() catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln(text) }
             let code: u8 = answer_calls(server, bus, watch)
@@ -118,7 +131,7 @@ priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.
 
 /// Makes what the tasks share, and takes it down again.
 priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str, place: CertificatePlace) -> u8
-    needs { Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { tls.Tls, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, rpcbin.Fault }
 {
     // Before the first task: a thread that is there already would not hold the signal back.
@@ -157,7 +170,7 @@ priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str, place: Certifi
 
 /// `--server`: opens the rows and serves until it is told to stop.
 priv fn serve(about: command_line.About) -> u8
-    needs { Line, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
+    needs { tls.Tls, Line, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
 {
     let folder = "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? ""}/hero/var"}/$NAME"
     let file = "$folder/$NAME.sqlite"
@@ -266,6 +279,6 @@ pub fn main() -> u8 {
         let about = about(provide { Inside } { carried() })
         // First the standard commands: none of them opens the rows or makes a file.
         if command_line.standard(about, args) is .Some(code) { return code }
-        if args == ["--server"] { provide { std.sys.Signals.Live, Line } { serve(about) } } else { call(args) }
+        if args == ["--server"] { provide { std.sys.Signals.Live, Line, tls.Unaudited } { serve(about) } } else { call(args) }
     }
 }
