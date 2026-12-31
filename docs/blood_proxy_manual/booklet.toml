@@ -1,9 +1,9 @@
-title    = "Proxy Manual"
-subtitle = "Give services a web address: doors, listeners, certificates and recipes of blood_proxy"
+title    = "Blood Proxy Manual"
+subtitle = "Give services, folders, and web servers a clean web address with hproxy"
 author   = "Incubaid NV, Belgium"
 date     = "December 2026"
-template = "blood_os"
-formats  = ["ebook"]
+template = "clean-eu"
+formats  = ["pdf", "ebook"]
 tags     = ["blood", "blood-os", "proxy", "manual"]
 
 [input]
@@ -32,6 +32,5 @@ keep_headings_with_next    = true
 avoid_break_inside_tables  = true
 avoid_break_inside_figures = true
 
-# The style of the ebook is in title/title.md: the look of a dark template does not reach it otherwise.
 [ebook]
 embeds = true

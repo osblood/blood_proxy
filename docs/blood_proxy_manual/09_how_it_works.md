@@ -2,6 +2,7 @@
 
 **One loop has all connections; workers do what would make it wait.** So a visitor with a slow phone holds up nobody, and an open page costs no thread.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Inside hproxy: one non-blocking event loop owns all visitor connections while 128 workers handle blocking I/O" -->
 ![One loop owns the connections, workers do what has to wait](svg/02_inside.svg)
 
 | Part | File in `server/` | Does |

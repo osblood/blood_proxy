@@ -27,11 +27,15 @@ proxy domain_update '{"params":{"sid":"0101","enabled":false}}'
 
 Everybody who can call the service may read doors, listeners and checks. Settings, and every change, are for the machine itself and the admins of the router.
 
+For visual data-model cards (`DomainRoute`, `Listener`, `Setting`, `Certificate`) and `input -> method -> output` RPC flow diagrams generated straight from the `.oschema` contract, see the **OSchema Diagrams** chapter at the end of this manual.
+
 ## Settings
 
 | Key | Means |
 |---|---|
 | `trusted_upstreams` | IP addresses with a comma between them. Only from these are `X-Forwarded-For` and `X-Forwarded-Proto` believed |
+
+<!-- mdbooklet:avoid-break-start -->
 
 ## Paths of the proxy itself
 
@@ -45,3 +49,5 @@ They answer on names that have no door of their own type:
 | `/.well-known/hero/doors.json` | the doors to the router. Only on this machine |
 
 An `http`, `https`, `http_rpc` or `vfs` door has its whole name: there these paths go to the target.
+
+<!-- mdbooklet:avoid-break-end -->

@@ -2,6 +2,13 @@
 
 **Start with `hproxy check`, then `hproxy --logs`.** The first says which listeners, services and certificates are not well. The second has a line for every answer of 400 and above.
 
+In Hero Navigator, open the **Checks** tab and press **Check now** to run the same live diagnostics, probe local TCP ports, and inspect Mycelium connectivity.
+
+<!-- mdbooklet:image width="100%" align="center" caption="Checks tab in Hero Navigator: live listener, TCP port, and Hero service socket diagnostics after pressing Check now" -->
+![Checks tab in Hero Navigator](img/06_checks_health.png)
+
+<!-- mdbooklet:avoid-break-start -->
+
 ## The visitor sees
 
 | Answer | Why | Do |
@@ -14,6 +21,8 @@
 | 404 for `x.localhost` | it was asked from another machine | give it a public name |
 | 413 | an upload above 64 MiB to an `http_rpc` door | smaller parts |
 | 503 | the service does not answer, was closed with `endpoint_stop`, or all 128 workers are busy | `hproxy services`, then the log of the service |
+
+<!-- mdbooklet:avoid-break-end -->
 
 An answer that the proxy makes itself because a target fails has the header `X-Hero-Error`, such as `unknown_host` or `service_not_allowed`.
 

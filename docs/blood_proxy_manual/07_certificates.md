@@ -4,7 +4,15 @@
 
 > **Know this first.** This was tested against Let's Encrypt staging; no production certificate was asked for yet. The TLS is AWS-LC, a library in C that is much used, but the code of Blood that connects to it is new and not audited. For a site that matters, put a gateway with the certificate before the proxy: [recipe](06_recipes.md).
 
+<!-- mdbooklet:image width="100%" align="center" caption="How a public door name obtains and renews a Let's Encrypt certificate over HTTP-01" -->
 ![How a name gets its certificate](svg/03_certificate.svg)
+
+## Listeners in Hero Navigator
+
+You can add cleartext, Let's Encrypt, or upstream-gateway listeners directly in the **Listeners** tab of the Proxy app in Hero Navigator. Active listeners show **Listens**; configured listeners that are not yet bound show **Start** so you can bind them on demand.
+
+<!-- mdbooklet:image width="100%" align="center" caption="Listeners tab in Hero Navigator: managing bound ports, encryption modes (None, Let's Encrypt, or upstream gateway), and live start/remove controls" -->
+![Listeners tab in Hero Navigator](img/04_listeners.png)
 
 ## Turn it on
 

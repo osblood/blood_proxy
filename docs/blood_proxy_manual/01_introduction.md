@@ -4,7 +4,8 @@
 
 You want it when something on your Hero needs a web address: the pages of a service, a folder, a web server that you are making, or a service on the Hero of a friend.
 
-![The doors of a Hero, in the Navigator, with invented names](images/proxy-doors.webp)
+<!-- mdbooklet:image width="100%" align="center" caption="Proxy in Hero Navigator (hnav): browsing open and closed doors across static folders, Hero services, web servers, redirects, and router mounts" -->
+![The doors of a Hero in Hero Navigator](img/01_doors_overview.png)
 
 | Word | Means |
 |---|---|

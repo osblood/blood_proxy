@@ -10,6 +10,54 @@ hproxy --version
 
 At the first start it makes 45 doors under `.localhost` (`code.localhost`, `api.localhost` and so on) and one listener on `[::]:8080`. What you remove stays away. When `hero_proxy` is on the same machine, the listener is made but not started, for both cannot have the port.
 
+## 5-Minute Walkthrough
+
+You can publish your first static site or service in five minutes using either the **Proxy** app in Hero Navigator (`hnav`) or the `hproxy` CLI — changes take effect immediately without restarting.
+
+### 1. Open the Proxy app in Hero Navigator
+
+Open **Proxy** from the Navigator sidebar (under *Platform*), or launch the bundled happ directly against your running service:
+
+```bash
+hnav --app services/hero_proxy/happs/proxy
+```
+
+The **Doors** tab lists every configured domain, its target, its kind (*Folder*, *Pages of a service*, *Files of a service*, *Web server*, *Redirect*, *Through the router*), its audience (*Everybody* or *This machine*), and its state (*Open*, *Closed*, or *Off*).
+
+### 2. Publish a friendly domain to a static folder
+
+To serve a folder of HTML, CSS, or documentation files at `docs.localhost` (local only, works without DNS) or `docs.example.org` (public DNS pointing to your Hero):
+
+1. Click **+ New door** in the top-right corner of the **Doors** tab (or run `hproxy folder docs.localhost /srv/www/docs`).
+2. Enter the **Name** (for example `docs.example.org` or `docs.localhost`) and leave **Only below this path** empty to cover the whole host.
+3. Choose **A folder** under **Leads to**, and enter the absolute folder path in **Where** (for example `/srv/www/docs`).
+4. Optionally enable **Show a list of the files where a folder has no index.html** (`browse`) and **Send visitors to https** (`https_redirect`), then click **Make the door**.
+
+Click any row in the Doors table to open its detail drawer, copy the full URL, temporarily switch the door off, or edit its fields.
+
+<!-- mdbooklet:image width="100%" align="center" caption="Door detail drawer in Hero Navigator: inspecting the static folder door docs.example.org with one-click Copy, Edit, Switch off, and Remove actions" -->
+![Door detail drawer for docs.example.org](img/02_door_detail_static.png)
+
+<!-- mdbooklet:image width="100%" align="center" caption="Door editor modal in Hero Navigator: configuring a static folder target, directory browsing, open/closed mode, and HTTPS redirect" -->
+![Door editor modal for a static folder door](img/03_door_editor_modal.png)
+
+### 3. Combine open doors with a closed (`deny`) catch-all
+
+Every door is either **Open** (`auth_mode = none`), **Closed** (`auth_mode = deny`, answers 404 just like an unknown name), or **Off** (`enabled = false`).
+
+When exposing a public domain such as `example.org`, create open doors only for the exact subdomains you intend to publish (such as `docs.example.org` and `books.example.org`), then add a wildcard door for `*.example.org` with **Closed: say that nothing is there** checked. Unknown subdomains immediately receive `404` instead of falling through.
+
+```bash
+hproxy folder docs.example.org /srv/www/docs
+hproxy open books.example.org blood_publisher
+hproxy doors
+hproxy check
+```
+
+### 4. Verify listeners and health
+
+Switch to the **Listeners** tab to confirm that at least one port (such as `[::]:8080`, or `[::]:80` and `[::]:443` for public HTTPS) shows **Listens**, then run **Check now** on the **Checks** tab (or `hproxy check` in a terminal) to verify ports and backend sockets.
+
 ## Commands
 
 | Command | Does |
@@ -27,6 +75,8 @@ At the first start it makes 45 doors under `.localhost` (`code.localhost`, `api.
 | `hproxy services` | what can be behind a door |
 | `hproxy check` | what does not work |
 
+<!-- mdbooklet:avoid-break-start -->
+
 These are the same in every Hero program:
 
 | Command | Does |
@@ -37,6 +87,8 @@ These are the same in every Hero program:
 | `--version` `--info` `--meta` | who it is, and which schemas and screens are inside |
 | `--delete` | stops it and takes it out of `hero_proc`. Doors and program stay |
 | `--server` | runs it here, in the foreground |
+
+<!-- mdbooklet:avoid-break-end -->
 
 ## Where things are
 

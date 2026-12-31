@@ -20,8 +20,8 @@ dependencies = []
 [[content]]
 name         = "blood_proxy_manual"
 path         = "docs/blood_proxy_manual"
-display      = "Proxy Manual"
-description  = "Doors, listeners and the management API of blood_proxy."
+display      = "Blood Proxy Manual"
+description  = "End-user and operator manual for blood_proxy: doors, listeners, certificates, screenshots, and OSchema diagrams."
 status       = "ok"
 content_type = "hero_doc"
 dependencies = []

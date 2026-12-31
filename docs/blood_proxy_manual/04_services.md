@@ -2,6 +2,11 @@
 
 **A service has no web server of its own: the proxy speaks HTTP for it**, and calls it over `rpc_bin.sock`. A service of this Hero is always called as a stranger. One of another Hero is called as our router: see the end of this page.
 
+The **Services** tab in Hero Navigator lists every discovered Hero service, shows whether it can publish pages (`http_rpc`) or files (`vfs`), reports live socket health, and lets you close a service to visitors (`503`) during maintenance without editing its doors.
+
+<!-- mdbooklet:image width="100%" align="center" caption="Services tab in Hero Navigator: discovered Hero services, publishable target kinds, live probe status, and one-click visitor maintenance controls" -->
+![Services tab in Hero Navigator](img/05_services.png)
+
 ## Pages: `http_rpc`
 
 For a service with the domain `http`, such as `blood_publisher`. Only that domain is called, so the door opens nothing else.

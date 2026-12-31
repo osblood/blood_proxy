@@ -1,6 +1,26 @@
 # Doors
 
-**A door is a name and what it leads to.** You make one with `hproxy open`, `hproxy page` or `hproxy folder`, in the Navigator, or with the method `domain_add` when it needs more.
+**A door is a name and what it leads to.** You make one with `hproxy open`, `hproxy page` or `hproxy folder`, in the Navigator ([5-Minute Walkthrough](02_run.md)), or with the method `domain_add` when it needs more.
+
+```mindmap
+# Proxy Doors
+- Match Order
+  - Exact host name
+  - Wildcard *.parent
+  - Catch-all *
+  - Longest path_prefix + priority
+- Access Modes
+  - Open (auth_mode = none)
+  - Closed (auth_mode = deny -> 404)
+  - Off (enabled = false)
+- Target Kinds
+  - Hero services (http_rpc, vfs)
+  - Static folder (dir)
+  - Web server (http, https)
+  - Router UI (router_ui)
+  - Redirect (303)
+  - Socket & Mycelium
+```
 
 ## How a door is found
 
