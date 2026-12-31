@@ -13,14 +13,14 @@ priv const PART: u64 = 1_048_576
 @derive(Copy)
 pub struct Out { priv raw: i32, priv chunked: bool = false, priv silent: bool = false }
 
-pub fn Out.reply(o: Out, r: Reply) -> bool needs { std.sys.Net } {
+pub fn Out.reply(o: Out, r: Reply) -> bool needs { std.os.Libc, std.sys.Net } {
     let tx = std.bytes.Bytes.new()
     push_reply(mut tx, r, o.silent, true)
     tell(o.raw, tx)
 }
 
 /// `length` None: it ends when it ends, and who reads it can tell a whole answer from one that broke off.
-pub fn Out.begin(mut o: Out, status: u16, headers: Vec<Header>, length: Option<u64>) -> bool needs { std.sys.Net } {
+pub fn Out.begin(mut o: Out, status: u16, headers: Vec<Header>, length: Option<u64>) -> bool needs { std.os.Libc, std.sys.Net } {
     let tx = std.bytes.Bytes.new()
     push_status(mut tx, status)
     for h in headers { push_header(mut tx, h.name, h.value) }
@@ -29,21 +29,21 @@ pub fn Out.begin(mut o: Out, status: u16, headers: Vec<Header>, length: Option<u
     tell(o.raw, tx)
 }
 
-pub fn Out.write(o: Out, part: [u8]) -> bool needs { std.sys.Net } {
+pub fn Out.write(o: Out, part: [u8]) -> bool needs { std.os.Libc, std.sys.Net } {
     if part.len() == 0 { return true }
     let tx = std.bytes.Bytes.new()
     if o.chunked { push_chunk(mut tx, part) } else { tx.push_bytes(part) }
     tell(o.raw, tx)
 }
 
-pub fn Out.end(o: Out) -> bool needs { std.sys.Net } {
+pub fn Out.end(o: Out) -> bool needs { std.os.Libc, std.sys.Net } {
     if !o.chunked { return true }
     let tx = std.bytes.Bytes.new()
     tx.push_str(LAST_CHUNK)
     tell(o.raw, tx)
 }
 
-pub fn work() needs { tls.Tls, Floor, Behind, Talks, Line, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } {
+pub fn work() needs { std.os.Libc, tls.Tls, Floor, Behind, Talks, Line, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } {
     while true {
         let w = Floor.work() catch { _ => return }
         match w {
@@ -59,7 +59,7 @@ pub fn work() needs { tls.Tls, Floor, Behind, Talks, Line, std.sys.Net, std.sys.
 }
 
 /// True: somebody else has the socket now.
-priv fn act(job: Job, go: Go, raw: i32) -> bool needs { Behind, Talks, Line, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+priv fn act(job: Job, go: Go, raw: i32) -> bool needs { std.os.Libc, Behind, Talks, Line, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
     let o = Out { raw, silent: go.method == "HEAD" }
     match job {
         .Index { door, surface, link, status } => {
@@ -111,7 +111,7 @@ priv fn trust() -> tls.TrustStore needs { std.sys.TlsRoots } fails { std.sys.IoE
 }
 
 /// TLS to a web server, and plain HTTP to the loop. Its certificate is checked against those the system trusts.
-priv fn bridge(host: str, port: u16, raw: i32) needs { tls.Tls, Line, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio } {
+priv fn bridge(host: str, port: u16, raw: i32) needs { std.os.Libc, tls.Tls, Line, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio } {
     let there = dial(host, port)
     if there < 0 { return nothing("cannot connect", host) }
     try {
@@ -136,7 +136,7 @@ priv fn chance() -> [u8; 32] needs { std.sys.Random } fails { std.os.Errno } {
     out
 }
 
-priv fn both_ways(mut s: http.Socket, there: i32, raw: i32) needs { tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn both_ways(mut s: http.Socket, there: i32, raw: i32) needs { std.os.Libc, tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let ours = std.os.from_raw(raw)
     std.sys.Net.set_nonblocking(ours, true) ?? ()
     let _ = std.os.into_raw(move ours)
@@ -182,7 +182,7 @@ priv fn both_ways(mut s: http.Socket, there: i32, raw: i32) needs { tls.Tls, std
 // ── a service that answers the domain http ──────────────────────────────────
 
 /// The next part of what the visitor sends, at most [[PART]]. None: it broke off.
-priv fn next_part(raw: i32, mut rx: std.bytes.Bytes) -> Option<Vec<u8>> needs { std.sys.Net } {
+priv fn next_part(raw: i32, mut rx: std.bytes.Bytes) -> Option<Vec<u8>> needs { std.os.Libc, std.sys.Net } {
     while rx.len() < PART {
         match recv(raw, mut rx, PART - rx.len()) { .Some => (), .End => break, .Nothing => return .None }
     }
@@ -193,7 +193,7 @@ priv fn next_part(raw: i32, mut rx: std.bytes.Bytes) -> Option<Vec<u8>> needs { 
 
 priv fn as_theirs(all: Vec<Header>) -> Vec<webrpc.http.Header> { [webrpc.http.Header { name: h.name.clone(), value: h.value.clone() } for h in all] }
 
-priv fn http_call(hero: str, name: str, path: str, go: Go, given: Out) needs { Behind, Line, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+priv fn http_call(hero: str, name: str, path: str, go: Go, given: Out) needs { std.os.Libc, Behind, Line, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
     let o = given
     let rx = std.bytes.Bytes.new()
     let .Some(first) = next_part(o.raw, mut rx) else { return }
@@ -264,7 +264,7 @@ priv fn http_call(hero: str, name: str, path: str, go: Go, given: Out) needs { B
 priv struct Piece { priv text: str }
 
 /// An answer that never ends: each event is a piece of it. Whether it ended by itself.
-priv fn follow(hero: str, name: str, id: str, o: Out) -> bool needs { Behind, Line, std.sys.Net } {
+priv fn follow(hero: str, name: str, id: str, o: Out) -> bool needs { std.os.Libc, Behind, Line, std.sys.Net } {
     let fd = open_unix(Behind.json_socket()) catch { _ => return false }
     let raw = std.os.into_raw(move fd)
     defer close(raw)

@@ -41,7 +41,7 @@ pub fn is_for_admins(m: rpcbin.Method) -> bool {
 
 /// What runs for each call. A call that writes is one transaction: all of it, or nothing. Then the loop hears of it.
 priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler
-    needs { Keeper, Certs, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+    needs { std.os.Libc, Keeper, Certs, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
 {
     fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
         if is_for_admins(methods[index]) { who.require_admin()? }
@@ -59,7 +59,7 @@ priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler
 
 /// The one domain, with the layers that do its work: `Rows.Stored` is made by `oschema`, `Api.Live` is ours.
 priv fn dispatch(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8>
-    needs { Keeper, Certs, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed }
+    needs { std.os.Libc, Keeper, Certs, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed }
 {
     provide { rpcbin.Caller.Is(who) } {
         provide { proxy.proxy.ProxyRows.Stored, proxy.proxy.ProxyApi.Live } { rpc_dispatch(index, who, params)? }
@@ -75,7 +75,7 @@ priv fn open_all() needs { Keeper, Floor, sql.Db, store.Place, std.sys.Net, std.
 }
 
 priv fn answer_calls(server: rpcbin.Server, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
-    needs { Keeper, Certs, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, Keeper, Certs, Floor, Behind, Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     provide { App(server.methods) } { rpcbin.serve_until_told(server, bus, watch) }
 }
@@ -93,7 +93,7 @@ priv fn role_of(i: u64, fronts: u64) -> Role {
 
 /// One task of the server, until it is over. `first`: the rows as the relay begins with them.
 priv fn play(role: Role, ear: i32, first: World)
-    needs { tls.Tls, Front, Certs, Floor, Keeper, Talks, Behind, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
+    needs { std.os.Libc, tls.Tls, Front, Certs, Floor, Keeper, Talks, Behind, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
 {
     try {
         match role {
@@ -109,7 +109,7 @@ priv fn play(role: Role, ear: i32, first: World)
 
 /// The tasks: the workers, the loops, and the one that brings rows to the disk. They end with the server.
 priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, waiting: std.sync.Channel<Talk>, busy: view std.sync.Atomic<u64>, talking: view std.sync.Atomic<u64>, over: view std.sync.Atomic<bool>, said: view std.sync.Atomic<u64>, misses: view std.sync.Mutex<Map<str, (u64, u64)>>, kept: view std.sync.Mutex<Holding>, cabinet: view std.sync.Mutex<Cabinet>, guests: std.sync.Channel<Guest>, turn: view std.sync.Atomic<u64>, bells: Vec<Bell>, place: CertificatePlace, sessions: view std.sync.Mutex<Map<str, Kept>>, for_relay: Bell, for_talk: Bell, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
-    needs { tls.Tls, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, tls.Tls, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { rpcbin.Fault }
 {
     provide { Floor.On(orders, jobs, busy, WORKERS, for_relay.ring, over, said, misses), Talks.On(waiting, talking, for_talk.ring), Behind.On(sockets, sessions), Keeper.On(sockets, openrpc, kept), Certs.On(place.folder, place.authority, cabinet), Front.On(guests, turn, bells) } {
@@ -136,7 +136,7 @@ priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.
 
 /// Makes what the tasks share, and takes it down again.
 priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str, place: CertificatePlace) -> u8
-    needs { tls.Tls, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, tls.Tls, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, rpcbin.Fault }
 {
     // Before the first task: a thread that is there already would not hold the signal back.
@@ -177,7 +177,7 @@ priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str, place: Certifi
 
 /// `--server`: opens the rows and serves until it is told to stop.
 priv fn serve(about: command_line.About) -> u8
-    needs { tls.Tls, Line, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
+    needs { std.os.Libc, tls.Tls, Line, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks }
 {
     let folder = "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? ""}/hero/var"}/$NAME"
     let file = "$folder/$NAME.sqlite"
@@ -304,7 +304,7 @@ priv fn call(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs,
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
         // All of services/NAME is in this program: see gen/carried.blood.
         let about = about(provide { Inside } { carried() })

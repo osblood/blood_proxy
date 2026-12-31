@@ -18,7 +18,7 @@ priv fn need_free(d: DomainRoute) needs { sql.Db, store.Place } fails { rpcbin.F
 }
 
 /// A door to a service that does not do what the door needs would only ever show errors.
-priv fn need_domain(d: DomainRoute) needs { proxy.Behind, proxy.Line, std.sys.Net, std.sys.Stdio } fails { rpcbin.Fault } {
+priv fn need_domain(d: DomainRoute) needs { std.os.Libc, proxy.Behind, proxy.Line, std.sys.Net, std.sys.Stdio } fails { rpcbin.Fault } {
     let domain = match d.target_type { .HttpRpc => "http", .Vfs => "vfs", _ => return }
     // With a list of methods it is for a WebSocket, and pages are not needed.
     if d.target_type == .HttpRpc && d.allowed_methods is .Some(_) { return }
@@ -30,7 +30,7 @@ priv fn need_domain(d: DomainRoute) needs { proxy.Behind, proxy.Line, std.sys.Ne
     }
 }
 
-pub layer ProxyApi.Live: ProxyApi needs { proxy.Keeper, proxy.Certs, proxy.Floor, proxy.Behind, proxy.Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+pub layer ProxyApi.Live: ProxyApi needs { std.os.Libc, proxy.Keeper, proxy.Certs, proxy.Floor, proxy.Behind, proxy.Line, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     fn service_list() -> std.Vec<ServiceInfo> fails { rpcbin.Fault } {
         [ServiceInfo { name: n.clone(), socket_path: p.clone(), socket_type: .Openrpc, status: if up { .Ok } else { .Unreachable } } for (n, p, up) in proxy.sockets_here()]
     }

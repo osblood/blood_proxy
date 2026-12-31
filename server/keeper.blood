@@ -123,7 +123,7 @@ priv fn at_key(v: std.json.Value, key: str) -> Option<str> {
 }
 
 /// What the router says of the overlay network. It has no error: that it is not there is an answer too.
-pub fn mycelium_now() -> proxy.proxy.MyceliumInfo needs { Behind, Line, std.sys.Net } {
+pub fn mycelium_now() -> proxy.proxy.MyceliumInfo needs { std.os.Libc, Behind, Line, std.sys.Net } {
     let none = proxy.proxy.MyceliumInfo { available: false }
     let .Some(h) = ask_router("POST", "/api/mycelium/rpc", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"node_status\",\"params\":{}}", 5000) else {
         none.error = .Some("hero_router does not answer")

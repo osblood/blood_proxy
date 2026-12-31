@@ -55,7 +55,7 @@ pub fn is_over(f: rpcbin.Fault, hero: str) -> bool { f.code == -32053 || f.statu
 pub struct Heard { pub status: u16, pub headers: Vec<Header>, pub body: str }
 
 /// One request to the router. None: it does not answer.
-pub fn ask_router(method: str, path: str, body: str, within: i64) -> Option<Heard> needs { Behind, Line, std.sys.Net } {
+pub fn ask_router(method: str, path: str, body: str, within: i64) -> Option<Heard> needs { std.os.Libc, Behind, Line, std.sys.Net } {
     let fd = open_unix(Behind.json_socket()) catch { _ => return .None }
     let raw = std.os.into_raw(move fd)
     defer close(raw)
@@ -86,13 +86,13 @@ pub fn router_request(method: str, path: str, body: str) -> std.bytes.Bytes {
 }
 
 /// Sends all of it, on a socket that waits. False: nobody takes it.
-pub fn tell(raw: i32, tx: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+pub fn tell(raw: i32, tx: std.bytes.Bytes) -> bool needs { std.os.Libc, std.sys.Net } {
     let rest = tx.clone()
     while !rest.is_empty() { if !(send(raw, mut rest) is .Some) { return false } }
     true
 }
 
-pub fn wait_answer(raw: i32, mut rx: std.bytes.Bytes) -> Option<Answer> needs { std.sys.Net } {
+pub fn wait_answer(raw: i32, mut rx: std.bytes.Bytes) -> Option<Answer> needs { std.os.Libc, std.sys.Net } {
     loop {
         let got = take_answer(mut rx) catch { _ => return .None }
         if got is .Some(a) { if a.status >= 200 { return .Some(a) }; continue }
@@ -107,7 +107,7 @@ priv struct Surface { priv name: str, priv api: bool = false, priv admin: bool =
 priv struct Surfaces { priv result: Vec<Surface> }
 
 /// The services of this Hero that show such a surface, by name.
-pub fn services_with(surface: str) -> Vec<str> needs { Behind, Line, std.sys.Net } {
+pub fn services_with(surface: str) -> Vec<str> needs { std.os.Libc, Behind, Line, std.sys.Net } {
     let .Some(h) = ask_router("POST", "/api/router/rpc", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"surface_list\",\"params\":{}}", 5000) else { return [] }
     let all = std.json.decode<Surfaces>(h.body) catch { _ => return [] }
     let names = [s.name.clone() for s in all.result if match surface {
@@ -121,7 +121,7 @@ pub fn services_with(surface: str) -> Vec<str> needs { Behind, Line, std.sys.Net
 pub enum Has { Yes, No, Unknown }
 
 /// Whether a service answers this domain, for a visitor.
-pub fn has_domain(hero: str, name: str, domain: str) -> Has needs { Behind, Line, std.sys.Net } {
+pub fn has_domain(hero: str, name: str, domain: str) -> Has needs { std.os.Libc, Behind, Line, std.sys.Net } {
     let .Some(h) = ask_router("GET", "/$hero/$name/api/$domain/openrpc.json", "", 3000) else { return .Unknown }
     if h.status == 200 { return .Yes }
     if (header_of(h.headers, "x-hero-error") ?? "") == "surface_not_declared" || h.body.starts_with("surface_not_declared") { .No } else { .Unknown }

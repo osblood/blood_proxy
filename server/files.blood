@@ -37,14 +37,14 @@ pub fn names_in(path: str) -> Option<Vec<str>> {
 
 pub fn is_inside(root: str, path: str) -> bool { path == root || root == "/" || path.starts_with("$root/") }
 
-priv fn not_there(o: Out) needs { std.sys.Net } { let _ = o.reply(plain(404, "Not found")) }
+priv fn not_there(o: Out) needs { std.os.Libc, std.sys.Net } { let _ = o.reply(plain(404, "Not found")) }
 
 priv fn is_kind(path: str, k: std.sys.FileKind) -> bool needs { std.sys.Fs } {
     let s: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
     if s is .Some(x) { x.kind == k } else { false }
 }
 
-pub fn files(root: str, path: str, browse: bool, go: Go, o: Out) needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
+pub fn files(root: str, path: str, browse: bool, go: Go, o: Out) needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     let .Some(names) = names_in(path) else { return not_there(o) }
     let home = std.sys.Fs.resolve(root) catch { _ => return not_there(o) }
     let at = home.clone()
@@ -72,7 +72,7 @@ priv fn time_of(all: Vec<Header>, name: str, now: std.time.Timestamp) -> Option<
     .Some(t.ns / 1_000_000_000)
 }
 
-priv fn one_file(path: str, home: str, go: Go, given: Out) needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
+priv fn one_file(path: str, home: str, go: Go, given: Out) needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     let o = given
     let st = std.sys.Fs.stat(path) catch { _ => return not_there(o) }
     let changed = st.modified.ns / 1_000_000_000
@@ -132,7 +132,7 @@ priv fn one_file(path: str, home: str, go: Go, given: Out) needs { std.sys.Net, 
     }
 }
 
-priv fn folder_page(dir: str, path: str, o: Out) needs { std.sys.Net, std.sys.Fs } {
+priv fn folder_page(dir: str, path: str, o: Out) needs { std.os.Libc, std.sys.Net, std.sys.Fs } {
     let all = std.sys.Fs.list(dir) catch { _ => return not_there(o) }
     let (dirs, plain_ones): (Vec<str>, Vec<str>) = ([], [])
     for e in all {

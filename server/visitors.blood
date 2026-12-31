@@ -20,7 +20,7 @@ priv fn bits(x: i64) -> u64 { if x >= 0 { x.to_u64() } else { (x + std.i64.MAX +
 pub enum Got { Some, Nothing, End }
 
 /// Reads what is there, at most `most`. An error is an end.
-pub fn recv(raw: i32, mut into: std.bytes.Bytes, most: u64) -> Got needs { std.sys.Net } {
+pub fn recv(raw: i32, mut into: std.bytes.Bytes, most: u64) -> Got needs { std.os.Libc, std.sys.Net } {
     let fd = std.os.from_raw(raw)
     defer { let _ = std.os.into_raw(move fd) }
     try { if std.sys.Net.recv_upto(fd, mut into, most)? == 0 { Got.End } else { Got.Some } } catch {
@@ -29,7 +29,7 @@ pub fn recv(raw: i32, mut into: std.bytes.Bytes, most: u64) -> Got needs { std.s
 }
 
 /// Sends what goes, and takes it out of `tx`. `.End`: nobody takes it any more.
-pub fn send(raw: i32, mut tx: std.bytes.Bytes) -> Got needs { std.sys.Net } {
+pub fn send(raw: i32, mut tx: std.bytes.Bytes) -> Got needs { std.os.Libc, std.sys.Net } {
     if tx.is_empty() { return .Nothing }
     let fd = std.os.from_raw(raw)
     defer { let _ = std.os.into_raw(move fd) }
@@ -41,15 +41,15 @@ pub fn send(raw: i32, mut tx: std.bytes.Bytes) -> Got needs { std.sys.Net } {
     } catch { std.sys.IoError { kind, .. } => if kind is .WouldBlock { Got.Nothing } else { Got.End } }
 }
 
-pub fn finish_sending(raw: i32) needs { std.sys.Net } {
+pub fn finish_sending(raw: i32) needs { std.os.Libc, std.sys.Net } {
     let fd = std.os.from_raw(raw)
     std.sys.Net.shutdown_write(fd) ?? ()
     let _ = std.os.into_raw(move fd)
 }
 
-pub fn close(raw: i32) needs { std.sys.Net } { if raw >= 0 { std.sys.Net.close_quiet(std.os.from_raw(raw)) } }
+pub fn close(raw: i32) needs { std.os.Libc, std.sys.Net } { if raw >= 0 { std.sys.Net.close_quiet(std.os.from_raw(raw)) } }
 
-pub fn connected(raw: i32) -> bool needs { std.sys.Net } {
+pub fn connected(raw: i32) -> bool needs { std.os.Libc, std.sys.Net } {
     let fd = std.os.from_raw(raw)
     defer { let _ = std.os.into_raw(move fd) }
     try { std.sys.Net.connect_finish(fd)?; true } catch { _ => false }
@@ -70,16 +70,16 @@ pub fn Bell.new() -> Bell needs { std.sys.Net } fails { std.sys.IoError } {
     Bell { ring: std.os.into_raw(move a), ear: std.os.into_raw(move b) }
 }
 
-pub fn Bell.close(b: Bell) needs { std.sys.Net } { close(b.ring); close(b.ear) }
+pub fn Bell.close(b: Bell) needs { std.os.Libc, std.sys.Net } { close(b.ring); close(b.ear) }
 
 /// When it is full, it rings already.
-pub fn ring(raw: i32) needs { std.sys.Net } {
+pub fn ring(raw: i32) needs { std.os.Libc, std.sys.Net } {
     let one = std.bytes.Bytes.new()
     one.push_byte(1)
     let _ = send(raw, mut one)
 }
 
-pub fn hush(ear: i32) needs { std.sys.Net } {
+pub fn hush(ear: i32) needs { std.os.Libc, std.sys.Net } {
     let some = std.bytes.Bytes.new()
     while recv(ear, mut some, 4096) is .Some { some.clear() }
 }

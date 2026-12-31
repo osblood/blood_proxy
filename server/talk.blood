@@ -30,7 +30,7 @@ pub shareable service Talks {
     fn closed()
 }
 
-pub layer Talks.On(waiting: std.sync.Channel<Talk>, count: std.sync.Atomic<u64>, bell: i32): Talks needs { std.sys.Net } {
+pub layer Talks.On(waiting: std.sync.Channel<Talk>, count: std.sync.Atomic<u64>, bell: i32): Talks needs { std.os.Libc, std.sys.Net } {
     fn open(t: Talk) -> bool {
         if count.fetch_add(1, .AcqRel) >= MOST_TALKERS { let _ = count.fetch_sub(1, .AcqRel); return false }
         if !(waiting.try_send(t.clone()) is .Ok(_)) { let _ = count.fetch_sub(1, .AcqRel); return false }
@@ -65,7 +65,7 @@ pub fn is_same_site(headers: Vec<Header>) -> bool {
 }
 
 /// Says yes or no to the visitor. True: the socket is not the caller's any more.
-pub fn open_talk(hero: str, name: str, allowed: str, go: Go, o: Out) -> bool needs { Talks, std.sys.Net } {
+pub fn open_talk(hero: str, name: str, allowed: str, go: Go, o: Out) -> bool needs { std.os.Libc, Talks, std.sys.Net } {
     if !is_same_site(go.headers) { let _ = o.reply(plain(403, "not for pages of another site")); return false }
     let key = std.text.trim(header_of(go.headers, "sec-websocket-key") ?? "")
     if key.is_empty() || std.text.trim(header_of(go.headers, "sec-websocket-version") ?? "") != "13" {
@@ -205,7 +205,7 @@ priv fn no_params() -> std.json.Value { std.json.Value.parse("{}") ?? .Null }
 priv const DOWN: str = "the service does not answer"
 
 /// A message of the visitor: what to say at once, if anything.
-priv fn taken(me: u64, t: Talk, text: str, mut asked: Map<u64, Asked>, mut last: u64, now: u64) -> Option<str> needs { Behind, std.sys.Net } {
+priv fn taken(me: u64, t: Talk, text: str, mut asked: Map<u64, Asked>, mut last: u64, now: u64) -> Option<str> needs { std.os.Libc, Behind, std.sys.Net } {
     let m = std.json.Value.parse(text) catch { _ => return .Some(error_of("null", error_json(NOT_JSON, "not JSON"))) }
     let id = ""
     if m.get_first_view("id") is .Some(v) { if v is .Str { .. } || v is .Number { .. } { id = v.encode() } }
@@ -242,7 +242,7 @@ priv fn taken(me: u64, t: Talk, text: str, mut asked: Map<u64, Asked>, mut last:
 }
 
 /// Reads the messages that are whole.
-priv fn listen_to(me: u64, mut t: Talker, mut asked: Map<u64, Asked>, mut last: u64, now: u64) needs { Behind, std.sys.Net } {
+priv fn listen_to(me: u64, mut t: Talker, mut asked: Map<u64, Asked>, mut last: u64, now: u64) needs { std.os.Libc, Behind, std.sys.Net } {
     while !t.last {
         let (f, used) = match http.ws_decode_frame(t.rx.view_of(), MOST_MESSAGE) {
             .Incomplete => return,
@@ -291,7 +291,7 @@ pub fn verdict(status: u16, body: str) -> Result<str, str> {
 }
 
 /// Moves one call on. True: it is over.
-priv fn advance(mut a: Asked, mut t: Talker, now: u64) -> bool needs { Behind, std.sys.Net } {
+priv fn advance(mut a: Asked, mut t: Talker, now: u64) -> bool needs { std.os.Libc, Behind, std.sys.Net } {
     for _ in 0..16 {
         let ended = false
         if send(a.raw, mut a.tx) is .End && !a.tx.is_empty() { ended = true }
@@ -351,7 +351,7 @@ priv fn lost(a: Asked, mut t: Talker) -> bool {
     true
 }
 
-pub fn talk(ear: i32) needs { Floor, Talks, Behind, Line, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+pub fn talk(ear: i32) needs { std.os.Libc, Floor, Talks, Behind, Line, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
     let p = std.sys.Poll.open()?
     defer { std.sys.Poll.close(mut p) ?? () }
     let _ = eye(mut p, ear, token(0, 3), 0, 1)
