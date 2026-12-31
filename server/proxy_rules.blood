@@ -18,7 +18,11 @@ impl store.Rules for Listener {
 impl store.Rules for Setting {
     fn before(mut x: Self) fails { rpcbin.Fault } {
         x.key = std.text.trim(x.key)
-        if x.key != proxy.TRUSTED { fail store.refused("key: '${x.key}' is no setting; there is only ${proxy.TRUSTED}") }
+        if x.key == proxy.LOGINS {
+            let _ = proxy.read_logins(x.value) catch { proxy.Wrong { why } => fail store.refused("value: $why") }
+            return
+        }
+        if x.key != proxy.TRUSTED { fail store.refused("key: '${x.key}' is no setting; there are ${proxy.TRUSTED} and ${proxy.LOGINS}") }
         for one in x.value.split(",") {
             let ip = std.text.trim(one)
             if !ip.is_empty() && proxy.read_ip(ip) is .None { fail store.refused("value: '$ip' is no IP address") }

@@ -9,6 +9,8 @@ pub struct World {
     pub stopped: Vec<str> = [],
     /// Peers whose word about the visitor is believed.
     pub trusted: Vec<std.sys.IpAddr> = [],
+    /// Of the doors with a password.
+    pub logins: Vec<DoorLogin> = [],
     /// `$PATH_SOCKETS`.
     pub sockets: str,
     /// The OpenRPC document of the domain `proxy`.
@@ -58,6 +60,8 @@ pub struct Go {
     /// All of them, but what is of the connection.
     pub headers: Vec<Header>,
     pub check: Option<Check> = .None,
+    /// It came in with a login.
+    pub guarded: bool = false,
     pub upgrade: bool = false,
     /// For the page when it fails.
     pub door: Option<proxy.proxy.DomainRoute> = .None,
@@ -130,6 +134,9 @@ priv fn came(w: World, v: Visitor, headers: Vec<Header>) -> Came {
     Came { ip, secure, clear: !secure && !safe }
 }
 
+/// The address of who asks, as [[decide]] sees it.
+pub fn asker(w: World, v: Visitor, headers: Vec<Header>) -> std.sys.IpAddr { came(w, v, headers).ip }
+
 priv fn say(reply: Reply) -> Step { .Say { reply: reply.clone() } }
 
 priv fn with_cors(r: Reply, origin: Option<str>) -> Reply {
@@ -171,12 +178,16 @@ pub fn decide(w: World, v: Visitor, a: Ask) -> Step {
     let hosts = [h.value.clone() for h in a.headers if h.name == "host"]
     if hosts.len() > 1 { return say(plain(400, "Bad request")) }
     let host = if hosts.is_empty() { "" } else { hosts[0].clone() }
+    // A front on its way to us may write our address there. It says which name the visitor asked for.
+    if is_trusted(w, v.peer) && header_of(a.headers, "x-forwarded-host") is .Some(h) && !h.contains(",") && !std.text.trim(h).is_empty() { host = std.text.trim(h) }
     let html = wants_page(a.headers)
     let c = came(w, v, a.headers)
     let near = is_loopback(v.peer) && !v.fronted && !is_trusted(w, v.peer)
     let door = door_for(w.doors, host, path)
+    // Behind a password nothing is ours to tell.
+    let shut = if door is .Some(d) { d.auth_mode == .Passwd } else { false }
 
-    if is_one_of(OWN_PATHS, path) && !has_own_paths(w, host) && (a.method == "GET" || a.method == "HEAD") {
+    if !shut && is_one_of(OWN_PATHS, path) && !has_own_paths(w, host) && (a.method == "GET" || a.method == "HEAD") {
         if path == "/health" || path == "/health.json" || path == "/_ping" { return own_path(w, path) }
         if path == "/.well-known/hero/doors.json" { return if near { own_path(w, path) } else { say(empty(404)) } }
         if door is .Some(d) {
@@ -282,13 +293,20 @@ priv fn at_door(w: World, d: proxy.proxy.DomainRoute, c: Came, host: str, html: 
         return say(r)
     }
     if d.auth_mode == .Deny { return say(empty(404)) }
-    if d.auth_mode != .None { return say(old_sign_in()) }
+    if d.auth_mode == .Passwd {
+        if c.clear { return say(if https_place(host, go) is .Some(to) { moved(308, to) } else { empty(404) }) }
+        if !may_enter(w.logins, d.domain, go.headers) { return say(ask_login()) }
+        if from_another_site(go.headers, host) { return say(plain(403, "A page of another site may not call this door")) }
+        go.guarded = true
+        go.headers = [h.clone() for h in go.headers if h.name != "authorization"]
+    } else if d.auth_mode != .None { return say(old_sign_in()) }
     // A row from before the rule, or written past us.
     if open_to_all(d) is .Some(_) { return say(empty(404)) }
     if prefix_of(d) == GUEST && !is_guest(go.path) { return say(empty(404)) }
     if d.context is .Some(vault) { set(mut go.headers, "x-vid", "$vault") } else if two_vaults(go.headers) { return say(with_cors(plain(400, "conflicting context headers"), cors)) }
     // Whoever it is, for the services it is nobody they know. The router alone says who somebody is.
-    set(mut go.headers, "x-hero-person", "")
+    // Who has the login of a door is this Hero itself: for the router that is a call which says nothing.
+    if !go.guarded { set(mut go.headers, "x-hero-person", "") }
     let edge = read_headers(d.response_headers ?? "") catch { _ => [] }
     if go.path == "/" && d.home_path is .Some(home) && home != "/" {
         let root = home.starts_with("/?") || home.starts_with("/#")

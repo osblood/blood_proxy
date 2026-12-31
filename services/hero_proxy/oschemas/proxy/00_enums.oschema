@@ -8,7 +8,7 @@ TargetType = "socket" | "http" | "https" | "router_ui" | "redirect" | "mycelium"
 # mount=prepend strip_prefix (X-Forwarded-Prefix="") | segment=insert after 1st seg ("/" local) | api=verbatim /<svc>/api/.. (strip_prefix="", *.localhost CORS) | mount_all=prepend all paths (strip_prefix!="")
 DoorRewrite = "mount" | "segment" | "api" | "mount_all"
 
-# none=open | deny=404. The rest are removed sign-in modes: old rows still decode, their door answers 403, no write takes them
+# none=open | deny=404 | passwd=name+password (setting logins), the visitor is then this Hero itself. The rest are removed sign-in modes: old rows still decode, their door answers 403, no write takes them
 AuthMode = "none" | "deny" | "bearer" | "oauth" | "signature" | "passwd" | "code"
 
 # acme=Let's Encrypt, a certificate per public door name; port 443 | acme_staging=its test CA

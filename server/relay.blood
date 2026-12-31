@@ -49,12 +49,14 @@ pub shareable service Floor {
     fn free()
     /// Whether one more line may go in the log in this second: whoever asks for nonsense does not fill the disk.
     fn may_say(second: u64) -> bool
+    fn missed(who: str, second: u64)
+    fn must_wait(who: str, second: u64) -> bool
     /// The loops look at it twice a second.
     fn is_over() -> bool
     fn finish()
 }
 
-pub layer Floor.On(orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, busy: std.sync.Atomic<u64>, workers: u64, bell: i32, over: std.sync.Atomic<bool>, said: std.sync.Atomic<u64>): Floor needs { std.sys.Net } {
+pub layer Floor.On(orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, busy: std.sync.Atomic<u64>, workers: u64, bell: i32, over: std.sync.Atomic<bool>, said: std.sync.Atomic<u64>, misses: std.sync.Mutex<Map<str, (u64, u64)>>): Floor needs { std.sys.Net } {
     fn order(o: Order) {
         let _ = orders.try_send(o.clone())
         ring(bell)
@@ -74,6 +76,8 @@ pub layer Floor.On(orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>
         said.store(second * 1000 + n + 1, .Relaxed)
         true
     }
+    fn missed(who: str, second: u64) { misses.with { mut m => note_miss(mut m, who, second) } }
+    fn must_wait(who: str, second: u64) -> bool { misses.with { mut m => proxy.must_wait(m, who, second) } }
     fn is_over() -> bool { over.load(.Acquire) }
     fn finish() { over.store(true, .Release); jobs.close(); ring(bell) }
 }
@@ -272,11 +276,22 @@ priv fn begin(w: World, mut c: Conn, id: u64, r: Request) needs { Floor, Certs, 
         return
     }
     match decide(w, c.visitor, r.ask) {
-        .Say { reply } => {
+        .Say { reply: said } => {
+            let reply = said.clone()
+            // Only a door with a password says 401.
+            if reply.status == 401 && header_of(r.ask.headers, "authorization") is .Some(_) {
+                let who = misser(asker(w, c.visitor, r.ask.headers))
+                if Floor.must_wait(who, c.began / 1000) { reply = too_often() } else { Floor.missed(who, c.began / 1000) }
+            }
             // They wait for a word before they send: this is it, and the body never comes.
             reply_with(mut c, reply, r.ask.method == "HEAD")
         },
         .Pass { go } => {
+            // Also with the right login: else who guesses would see which one it is.
+            if go.guarded && Floor.must_wait(misser(asker(w, c.visitor, r.ask.headers)), c.began / 1000) {
+                reply_with(mut c, too_often(), r.ask.method == "HEAD")
+                return
+            }
             let look = go.check is .Some(_)
             c.go = .Some(go.clone())
             if look {

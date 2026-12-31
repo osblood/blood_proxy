@@ -258,7 +258,7 @@ pub fn checked(given: proxy.proxy.DomainRoute) -> proxy.proxy.DomainRoute fails 
     if !has(d.unavailable_note) { d.unavailable_note = .None }
     if !has(d.r#service) { d.r#service = .None }
     if !has(d.notes) { d.notes = .None }
-    if d.auth_mode != .None && d.auth_mode != .Deny { return wrong("auth_mode '${word(d.auth_mode)}' is no longer served; use 'none' (open) or 'deny' (closed)")? }
+    if d.auth_mode != .None && d.auth_mode != .Deny && d.auth_mode != .Passwd { return wrong("auth_mode '${word(d.auth_mode)}' is no longer served; use 'none' (open), 'passwd' (with a login) or 'deny' (closed)")? }
     d.path_prefix = good_prefix(d.path_prefix)?
     if d.context is .Some(c) && (c < 0 || c > 65535) { return wrong("context $c is no vault: 0 to 65535")? }
     if d.home_path is .Some(h) {

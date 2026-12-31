@@ -5,14 +5,14 @@
 set -euo pipefail
 SOCKETS=$HOME/hero/var/sockets/local
 RUST=http://127.0.0.1:8080 BLOOD=http://127.0.0.1:8081
-service() { hero_proc -q service add "$1"; hero_proc -q service add-job "$1" "$1" --exec "exec $2" --restart always; hero_proc -q service start "$1"; }
+service() { hproc -q service add "$1"; hproc -q service add-job "$1" "$1" --exec "exec $2" --restart always; hproc -q service start "$1"; }
 until_ok() { for _ in $(seq 300); do "$@" >/dev/null 2>&1 && return 0; sleep 0.1; done; echo "never good: $*" >&2; return 1; }
 # rpc SERVICE METHOD PARAMS, through the router as the owner of this Hero
 rpc() { curl -sS -m 20 --unix-socket "$SOCKETS/hero_router/rpc.sock" "http://x/local/$1/api/proxy/rpc" -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$2\",\"params\":$3}"; }
 case $1 in
 start)
-  until_ok hero_proc system ping
-  service hero_router "/opt/hero/bin/hero_router --server"
+  until_ok hproc system ping
+  service hrouter "/opt/hero/bin/hrouter --server"
   until_ok curl -sSf -m 3 --unix-socket "$SOCKETS/hero_router/rpc.sock" http://x/health
   mkdir -p "$HOME/www/sub" "$HOME/hero/code"
   echo '<h1>index</h1>' > "$HOME/www/index.html"; echo 'a text' > "$HOME/www/sub/a b.txt"; seq 1 20000 > "$HOME/www/numbers.txt"

@@ -45,7 +45,7 @@
 
 | Field | Means |
 |---|---|
-| `auth_mode` | `none` is open, `deny` is closed: 404, the same as a name that is not there. The others are sign-ins of before: such a door answers 403 until you change it |
+| `auth_mode` | `none` is open, `deny` is closed: 404, the same as a name that is not there. `passwd` asks for a name and a password (`hproxy guard`, `hproxy login`), and who has them is this Hero itself. The others are sign-ins of before: such a door answers 403 until you change it |
 | `enabled` | off: as if the door is not there |
 | `strip_prefix` | taken from the path before it goes on. For `router_ui`: see below |
 | `home_path` | where a visitor of `/` is sent |

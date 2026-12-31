@@ -38,14 +38,14 @@ pub fn unknown_host(host: str) -> Trouble {
 
 pub fn target_down(name: str) -> Trouble {
     let hints: Vec<str> = []
-    if !name.is_empty() && name != "hero_router" { hints.push("hero_proc service start $name"); hints.push("hero_proc service status $name") }
-    hints.push("hero_proc service status hero_router")
-    hints.push("hero_proc service start hero_router")
+    if !name.is_empty() && name != "hero_router" { hints.push("hproc service start $name"); hints.push("hproc service status $name") }
+    hints.push("hproc service status hrouter")
+    hints.push("hproc service start hrouter")
     Trouble { error: "upstream_down", r#service: name.clone(), reason: "what is behind this door cannot be reached", retryable: true, hints }
 }
 
 pub fn router_down() -> Trouble {
-    Trouble { error: "router_down", reason: "hero_router is not reachable from the proxy", retryable: true, hints: ["hero_proc service status hero_router", "hero_proc service start hero_router"] }
+    Trouble { error: "router_down", reason: "hero_router is not reachable from the proxy", retryable: true, hints: ["hproc service status hrouter", "hproc service start hrouter"] }
 }
 
 pub fn stopped(name: str) -> Trouble {

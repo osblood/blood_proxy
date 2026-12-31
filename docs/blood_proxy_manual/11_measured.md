@@ -37,7 +37,7 @@ data = [69, 81, 577, 101, 948, 87, 73]
 
 | | Rust | Blood |
 |---|--:|--:|
-| Program, MB | 35.65 | 9.159 |
+| App, MB | 35.65 | 9.159 |
 | Memory at rest, MB | 29.01 | 23.5 |
 | Memory after the load, MB | **32.75** | 79 |
 | Threads | **12** | 175 |
@@ -46,7 +46,7 @@ data = [69, 81, 577, 101, 948, 87, 73]
 
 ## What the numbers do not say
 
-- **This is not Blood against Rust.** Our Rust program is built to be small (`opt-level = "z"`), not fast.
+- **This is not Blood against Rust.** Our Rust app is built to be small (`opt-level = "z"`), not fast.
 - **The packing is not equal work.** Rust made 3.4 kB of the 20 kB, Blood 4.8 kB. Over a slow line the smaller one can arrive first.
-- **It was an earlier build:** before the certificates, before Blood 0.0.28. The program with both is 9.9 MB.
+- **It was an earlier build:** before the certificates, before Blood 0.0.28. The app with both is 9.9 MB.
 - **Not measured:** TLS, Mycelium, and visitors who are far away.

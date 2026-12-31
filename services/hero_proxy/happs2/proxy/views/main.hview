@@ -17,6 +17,7 @@ state f_strip: string = ""
 state f_rewrite: string = "mount"
 state f_browse: bool = false
 state f_closed: bool = false
+state f_login: bool = false
 state f_on: bool = true
 state f_https: bool = false
 state f_services: string = ""
@@ -63,7 +64,7 @@ let trusted = settings.?value.orValue([]).filter(s, s.key == "trusted_upstreams"
 
 fn kind_name(k: string) -> string = k == "http_rpc" ? "Pages of a service" : k == "vfs" ? "Files of a service" : k == "dir" ? "Folder" : k == "redirect" ? "Redirect" : k == "mycelium" ? "Another Hero" : k == "router_ui" ? "Through the router" : k == "socket" ? "Socket" : "Web server"
 fn prefix(d: blood_proxy/proxy/DomainRoute) -> string = d.?path_prefix.orValue("") == "/" ? "" : d.?path_prefix.orValue("")
-fn state_of(d: blood_proxy/proxy/DomainRoute) -> string = !d.enabled ? "Off" : string(d.auth_mode) == "none" ? "Open" : string(d.auth_mode) == "deny" ? "Closed" : "Needs a new door"
+fn state_of(d: blood_proxy/proxy/DomainRoute) -> string = !d.enabled ? "Off" : string(d.auth_mode) == "none" ? "Open" : string(d.auth_mode) == "deny" ? "Closed" : string(d.auth_mode) == "passwd" ? "Password" : "Needs a new door"
 fn leads_to(d: blood_proxy/proxy/DomainRoute) -> string = string(d.target_type) == "router_ui" ? (d.?strip_prefix.orValue("") == "" ? "the router" : d.?strip_prefix.orValue("")) : d.target
 fn is_here(domain: string) -> bool = domain == "localhost" || domain.endsWith(".localhost") || domain.startsWith("127.") || domain == "::1"
 fn address(d: blood_proxy/proxy/DomainRoute, port: string) -> string = is_here(d.domain) ? "http://" + d.domain + (port == "80" || port == "" ? "" : ":" + port) + prefix(d) + "/" : "https://" + d.domain + prefix(d) + "/"
@@ -75,7 +76,7 @@ let clash = all.exists(d, d.domain == f_domain.trim().lowerAscii() && prefix(d) 
 let complete = f_domain.trim() != "" && !clash && (f_kind == "router_ui" ? (f_strip.trim() != "" || f_rewrite == "api") : f_target.trim() != "")
 
 # `rewrite` is not said: a new door through the router gets `mount`, and an old one keeps what it has.
-action add = call blood_proxy.proxy.domain_add(params={"domain": f_domain.trim(), "path_prefix": f_prefix.trim(), "target_type": real_kind, "target": real_target, "strip_prefix": f_strip.trim(), "browse": (f_kind == "dir" && f_browse), "auth_mode": (f_closed ? "deny" : "none"), "enabled": f_on, "https_redirect": f_https, "allowed_services": (f_kind == "router_ui" ? f_services.trim() : ""), "allowed_methods": (f_kind in ["router_ui", "http_rpc"] ? f_methods.trim() : ""), "notes": f_notes.trim(), "priority": f_priority})
+action add = call blood_proxy.proxy.domain_add(params={"domain": f_domain.trim(), "path_prefix": f_prefix.trim(), "target_type": real_kind, "target": real_target, "strip_prefix": f_strip.trim(), "browse": (f_kind == "dir" && f_browse), "auth_mode": (f_closed ? "deny" : f_login ? "passwd" : "none"), "enabled": f_on, "https_redirect": f_https, "allowed_services": (f_kind == "router_ui" ? f_services.trim() : ""), "allowed_methods": (f_kind in ["router_ui", "http_rpc"] ? f_methods.trim() : ""), "notes": f_notes.trim(), "priority": f_priority})
     on ok
         set editing = false
         set open = string(result.?sid.orValue("0000"))
@@ -83,7 +84,7 @@ action add = call blood_proxy.proxy.domain_add(params={"domain": f_domain.trim()
         reload doors
     on err: set f_error = err.message
 
-action change = call blood_proxy.proxy.domain_update(params={"sid": f_sid, "domain": f_domain.trim(), "path_prefix": f_prefix.trim(), "target_type": real_kind, "target": real_target, "strip_prefix": f_strip.trim(), "browse": (f_kind == "dir" && f_browse), "auth_mode": (f_closed ? "deny" : "none"), "enabled": f_on, "https_redirect": f_https, "allowed_services": (f_kind == "router_ui" ? f_services.trim() : ""), "allowed_methods": (f_kind in ["router_ui", "http_rpc"] ? f_methods.trim() : ""), "notes": f_notes.trim(), "priority": f_priority})
+action change = call blood_proxy.proxy.domain_update(params={"sid": f_sid, "domain": f_domain.trim(), "path_prefix": f_prefix.trim(), "target_type": real_kind, "target": real_target, "strip_prefix": f_strip.trim(), "browse": (f_kind == "dir" && f_browse), "auth_mode": (f_closed ? "deny" : f_login ? "passwd" : "none"), "enabled": f_on, "https_redirect": f_https, "allowed_services": (f_kind == "router_ui" ? f_services.trim() : ""), "allowed_methods": (f_kind in ["router_ui", "http_rpc"] ? f_methods.trim() : ""), "notes": f_notes.trim(), "priority": f_priority})
     on ok
         set editing = false
         toast success ("Saved " + result.domain)
@@ -179,6 +180,7 @@ Column gap=4 padding=5
                     set f_rewrite = "mount"
                     set f_browse = false
                     set f_closed = false
+                    set f_login = false
                     set f_on = true
                     set f_https = false
                     set f_services = ""
@@ -333,7 +335,8 @@ Column gap=4 padding=5
                             set f_strip = d.?strip_prefix.orValue("")
                             set f_rewrite = string(d.?rewrite.orValue("mount"))
                             set f_browse = d.browse
-                            set f_closed = string(d.auth_mode) != "none"
+                            set f_closed = !(string(d.auth_mode) in ["none", "passwd"])
+                            set f_login = string(d.auth_mode) == "passwd"
                             set f_on = d.enabled
                             set f_https = d.https_redirect
                             set f_services = d.?allowed_services.orValue("")

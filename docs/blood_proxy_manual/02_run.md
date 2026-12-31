@@ -64,7 +64,9 @@ Switch to the **Listeners** tab to confirm that at least one port (such as `[::]
 |---|---|
 | `hproxy doors` | the names, and where each leads |
 | `hproxy open NAME SERVICE` | a door to a service that answers pages itself |
-| `hproxy page NAME SERVICE [ONLY]` | a door to the page that the router has of a service, such as a program in WebAssembly. `ONLY` names the services it may call, as `a,b`: a public name needs it |
+| `hproxy page NAME SERVICE [ONLY]` | a door to the page that the router has of a service, such as an app in WebAssembly. `ONLY` names the services it may call, as `a,b`: a public name needs it |
+| `hproxy guard NAME SERVICE USER` | the same page behind a name and a password, read from standard input. Who has them may do all that this Hero may |
+| `hproxy login NAME USER` | another password for that door, or one more user |
 | `hproxy folder NAME DIR` | a door to the files of a folder |
 | `hproxy close SID` | takes a door away |
 | `hproxy listeners` | where visitors come in; `*` is open |
@@ -77,15 +79,15 @@ Switch to the **Listeners** tab to confirm that at least one port (such as `[::]
 
 <!-- mdbooklet:avoid-break-start -->
 
-These are the same in every Hero program:
+These are the same in every Hero app:
 
 | Command | Does |
 |---|---|
 | `--start` `--stop` `--restart` | under `hero_proc`, or in `screen` when that does not answer |
-| `--status` `--health` `--list` | does it run, does it answer, what runs of it. `--json` for a program |
+| `--status` `--health` `--list` | does it run, does it answer, what runs of it. `--json` for a script |
 | `--logs -n 200`, `--logs -f` | the last lines, or follow |
 | `--version` `--info` `--meta` | who it is, and which schemas and screens are inside |
-| `--delete` | stops it and takes it out of `hero_proc`. Doors and program stay |
+| `--delete` | stops it and takes it out of `hero_proc`. Doors and app stay |
 | `--server` | runs it here, in the foreground |
 
 <!-- mdbooklet:avoid-break-end -->
@@ -103,7 +105,7 @@ There is no configuration file. A change works at once, without a restart.
 
 ## A port below 1024
 
-Linux gives those only to root. Give the program the right to them. A new file does not have it, so do this again after each install, and then restart:
+Linux gives those only to root. Give the app the right to them. A new file does not have it, so do this again after each install, and then restart:
 
 ```bash
 sudo setcap cap_net_bind_service=+ep ~/hero/bin/hproxy

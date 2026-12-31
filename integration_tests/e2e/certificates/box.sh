@@ -10,10 +10,10 @@ names)
   setcap cap_net_bind_service=+ep /usr/local/bin/hproxy ;;
 start)
   S=$HOME/hero/var/sockets/local
-  service() { hero_proc -q service add "$1"; hero_proc -q service add-job "$1" "$1" --exec "exec $2" --restart always; hero_proc -q service start "$1"; }
+  service() { hproc -q service add "$1"; hproc -q service add-job "$1" "$1" --exec "exec $2" --restart always; hproc -q service start "$1"; }
   until_ok() { for _ in $(seq 300); do "$@" >/dev/null 2>&1 && return 0; sleep 0.1; done; echo "never good: $*" >&2; return 1; }
-  until_ok hero_proc system ping
-  service hero_router "/opt/hero/bin/hero_router --server"
+  until_ok hproc system ping
+  service hrouter "/opt/hero/bin/hrouter --server"
   until_ok curl -sSf -m 3 --unix-socket "$S/hero_router/rpc.sock" http://x/health
   service upstream "python3 /opt/hero/bin/upstream.py 8090"
   # Two of ten nonces are refused, as happens with the real one.

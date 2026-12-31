@@ -7,7 +7,7 @@
 set -euo pipefail
 SOCKETS=$HOME/hero/var/sockets/local
 ROUTER=$SOCKETS/hero_router/rpc.sock
-service() { hero_proc -q service add "$1"; hero_proc -q service add-job "$1" "$1" --exec "exec taskset -c $3 $2" --restart always; hero_proc -q service start "$1"; }
+service() { hproc -q service add "$1"; hproc -q service add-job "$1" "$1" --exec "exec taskset -c $3 $2" --restart always; hproc -q service start "$1"; }
 until_ok() { for _ in $(seq 1500); do "$@" >/dev/null 2>&1 && return 0; sleep 0.02; done; echo "never good: $*" >&2; return 1; }
 rpc() { curl -sS -m 20 --unix-socket "$ROUTER" "http://x/local/$1/api/proxy/rpc" -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$2\",\"params\":$3}"; }
 answers() { rpc "$1" domain_list '{}' | jq -e .result; }
@@ -19,8 +19,8 @@ now() { date +%s%N; }
 case $1 in
 start)
   mkdir -p "$HOME/www" "$HOME/hero/code"; head -c 4096 /dev/urandom > "$HOME/www/small.bin"; head -c 1048576 /dev/urandom > "$HOME/www/big.bin"
-  until_ok hero_proc system ping
-  service hero_router "/opt/hero/bin/hero_router --server" 4,5,12,13
+  until_ok hproc system ping
+  service hrouter "/opt/hero/bin/hrouter --server" 4,5,12,13
   service hero_foundry "/opt/hero/bin/hero_foundry --server" 4,5,12,13
   until_ok curl -sSf -m 3 --unix-socket "$ROUTER" http://x/health
   until_ok test -S "$SOCKETS/hero_foundry/rpc_bin.sock"

@@ -1,0 +1,62 @@
+namespace proxy
+
+priv const SALT: str = "00112233445566778899aabbccddeeff"
+priv fn basic(who: str) -> Header { head("authorization", "Basic ${std.enc.base64_str(std.bytes.of_str(who), .Standard)}") }
+
+test "a login is kept without its password, and opens its own door only" {
+    let all = with_login([], "A.example.com.", "ann", "s3cret", SALT) ?? []
+    let text = write_logins(all)
+    assert !text.contains("s3cret") && text.starts_with("a.example.com ann ")
+    let back = read_logins(text) ?? []
+    assert may_enter(back, "a.example.com", [basic("ann:s3cret")])
+    for bad in ["ann:secret", "ann:", "bob:s3cret", "ann", "", ":s3cret"] { assert !may_enter(back, "a.example.com", [basic(bad)]) }
+    assert !may_enter(back, "b.example.com", [basic("ann:s3cret")]) && !may_enter(back, "a.example.com", []) && !may_enter([], "a.example.com", [basic("ann:s3cret")])
+    assert !may_enter(back, "a.example.com", [head("authorization", "Bearer x")])
+    // Another password for the same user takes the place of the old one.
+    let new = with_login(back, "a.example.com", "ann", "other", SALT) ?? []
+    assert new.len() == 1 && may_enter(new, "a.example.com", [basic("ann:other")]) && !may_enter(new, "a.example.com", [basic("ann:s3cret")])
+    for bad in ["a.example.com ann", "a b c d", "a.example.com ann $SALT xyz"] { let r: Option<Vec<DoorLogin>> = try read_logins(bad); assert r is .None }
+    for bad in ["", "a:b", "a b", "a,b"] { let r: Option<Vec<DoorLogin>> = try with_login([], "a", bad, "x", SALT); assert r is .None }
+}
+
+test "who guesses has to wait" {
+    let all: Map<str, (u64, u64)> = Map.new()
+    for i in 0..MISSES { assert !must_wait(all, "x", 100 + i); note_miss(mut all, "x", 100 + i) }
+    assert must_wait(all, "x", 200) && !must_wait(all, "y", 200) && !must_wait(all, "x", 100 + MISSES_WITHIN)
+    note_miss(mut all, "x", 100 + MISSES_WITHIN)
+    assert !must_wait(all, "x", 101 + MISSES_WITHIN)
+}
+
+priv fn guarded() -> World {
+    let d = proxy.proxy.DomainRoute { auth_mode: .Passwd, strip_prefix: .Some("/local/blood_navigator/ui"), ..a_door("a.example.com", .RouterUi, "") }
+    World { doors: in_order([d]), sockets: "/s", trusted: [ip(HERE)], logins: with_login([], "a.example.com", "ann", "s3cret", SALT) ?? [] }
+}
+
+/// As a front on this machine passes them on.
+priv fn fronted(target: str, more: Vec<Header>) -> Step {
+    let all: Vec<Header> = [head("x-forwarded-for", FAR), head("x-forwarded-proto", "https"), head("x-forwarded-host", "a.example.com")]
+    for h in more { all.push(h.clone()) }
+    asks(guarded(), HERE, "127.0.0.1:81", target, all)
+}
+
+test "with a login the visitor is this Hero, and without one nobody" {
+    assert status(fronted("/", [])) == 401 && status(fronted("/", [basic("ann:no")])) == 401
+    for p in ["/health", "/openrpc.json", "/_ping", "/.well-known/heroservice.json", "/local/hero_db/api/main/rpc"] { assert status(fronted(p, [])) == 401 }
+    let g = passed(fronted("/local/hero_proc/api/system/rpc", [basic("ann:s3cret"), head("x-hero-person", "x"), head("x-hero-peer", "y")]))
+    assert is_at(g, "/s/local/hero_router/rpc.sock") && g.path == "/local/hero_proc/api/system/rpc" && g.guarded
+    // The router takes who says nothing for this Hero. The login itself goes no further.
+    for n in ["x-hero-person", "x-hero-peer", "authorization"] { assert header_of(g.headers, n) is .None }
+    assert passed(fronted("/", [basic("ann:s3cret")])).path.starts_with("/local/blood_navigator/ui")
+}
+
+test "a page of another site cannot use the login" {
+    for o in ["https://evil.example", "null", "https://a.example.com.evil.example"] { assert status(fronted("/local/x/api/y/rpc", [basic("ann:s3cret"), head("origin", o)])) == 403 }
+    assert status(fronted("/local/x/api/y/rpc", [basic("ann:s3cret"), head("origin", "https://a.example.com")])) == 0
+}
+
+test "no login in the clear, and no name from a stranger" {
+    let r = reply(asks(guarded(), FAR, "a.example.com", "/x", [basic("ann:s3cret")]))
+    assert r.status == 308 && (header_of(r.headers, "location") ?? "") == "https://a.example.com/x"
+    // Only a front that we know may say which name was asked for.
+    assert status(asks(guarded(), FAR, "b.example.com", "/", [head("x-forwarded-host", "a.example.com"), head("x-forwarded-proto", "https"), basic("ann:s3cret")])) == 404
+}

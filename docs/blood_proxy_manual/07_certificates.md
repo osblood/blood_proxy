@@ -16,7 +16,7 @@ You can add cleartext, Let's Encrypt, or upstream-gateway listeners directly in 
 
 ## Turn it on
 
-The name must lead to this machine, and ports 80 and 443 must be open to the internet. For those ports the program needs a right: [A port below 1024](02_run.md#a-port-below-1024).
+The name must lead to this machine, and ports 80 and 443 must be open to the internet. For those ports the app needs a right: [A port below 1024](02_run.md#a-port-below-1024).
 
 ```bash
 hproxy listen '[::]:80'

@@ -11,6 +11,9 @@ priv const OWN: str = "
   open NAME SERVICE           a door to a service that answers pages itself (the domain http)
   page NAME SERVICE [ONLY]    a door to the page that the router has of a service (/local/SERVICE/ui), such as a
                               program in WebAssembly. ONLY: the services it may call, as a,b; a public name needs it
+  guard NAME SERVICE USER     the same page behind a name and a password. Who has them may do all that this Hero may:
+                              every service, a terminal too. The password is read from standard input
+  login NAME USER             another password for that door, or one more user; read from standard input
   folder NAME DIR             a door to the files of a folder
   close SID                   take a door away
   listeners                   where visitors come in; * is open
@@ -105,11 +108,11 @@ priv fn play(role: Role, ear: i32, first: World)
 }
 
 /// The tasks: the workers, the loops, and the one that brings rows to the disk. They end with the server.
-priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, waiting: std.sync.Channel<Talk>, busy: view std.sync.Atomic<u64>, talking: view std.sync.Atomic<u64>, over: view std.sync.Atomic<bool>, said: view std.sync.Atomic<u64>, kept: view std.sync.Mutex<Holding>, cabinet: view std.sync.Mutex<Cabinet>, guests: std.sync.Channel<Guest>, turn: view std.sync.Atomic<u64>, bells: Vec<Bell>, place: CertificatePlace, sessions: view std.sync.Mutex<Map<str, Kept>>, for_relay: Bell, for_talk: Bell, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
+priv fn run(server: rpcbin.Server, sockets: str, openrpc: str, orders: std.sync.Channel<Order>, jobs: std.sync.Channel<Work>, waiting: std.sync.Channel<Talk>, busy: view std.sync.Atomic<u64>, talking: view std.sync.Atomic<u64>, over: view std.sync.Atomic<bool>, said: view std.sync.Atomic<u64>, misses: view std.sync.Mutex<Map<str, (u64, u64)>>, kept: view std.sync.Mutex<Holding>, cabinet: view std.sync.Mutex<Cabinet>, guests: std.sync.Channel<Guest>, turn: view std.sync.Atomic<u64>, bells: Vec<Bell>, place: CertificatePlace, sessions: view std.sync.Mutex<Map<str, Kept>>, for_relay: Bell, for_talk: Bell, bus: rpcbin.Bus, watch: std.sys.SignalWatcher) -> u8
     needs { tls.Tls, Line, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { rpcbin.Fault }
 {
-    provide { Floor.On(orders, jobs, busy, WORKERS, for_relay.ring, over, said), Talks.On(waiting, talking, for_talk.ring), Behind.On(sockets, sessions), Keeper.On(sockets, openrpc, kept), Certs.On(place.folder, place.authority, cabinet), Front.On(guests, turn, bells) } {
+    provide { Floor.On(orders, jobs, busy, WORKERS, for_relay.ring, over, said, misses), Talks.On(waiting, talking, for_talk.ring), Behind.On(sockets, sessions), Keeper.On(sockets, openrpc, kept), Certs.On(place.folder, place.authority, cabinet), Front.On(guests, turn, bells) } {
         let first = world_now()?
         scope {
             let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -152,6 +155,8 @@ priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str, place: Certifi
     let (busy, talking) = (std.sync.Atomic.new(0u64), std.sync.Atomic.new(0u64))
     let over = std.sync.Atomic.new(false)
     let said: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let misses: std.sync.Mutex<Map<str, (u64, u64)>> = std.sync.Mutex.new(Map.new())
+    defer { let _ = std.sync.Mutex.into_inner(move misses) }
     let kept = std.sync.Mutex.new(Holding.new())
     defer { let _ = std.sync.Mutex.into_inner(move kept) }
     let cabinet = std.sync.Mutex.new(Cabinet.new())
@@ -167,7 +172,7 @@ priv fn attend(server: rpcbin.Server, sockets: str, openrpc: str, place: Certifi
     defer { let _ = std.sync.Mutex.into_inner(move sessions) }
     let bus = rpcbin.Bus.new()
     defer rpcbin.Bus.close(move bus)
-    run(server, sockets, openrpc, orders, jobs, waiting, busy, talking, over, said, kept, cabinet, guests, turn, bells, place, sessions, for_relay, for_talk, bus, watch)?
+    run(server, sockets, openrpc, orders, jobs, waiting, busy, talking, over, said, misses, kept, cabinet, guests, turn, bells, place, sessions, for_relay, for_talk, bus, watch)?
 }
 
 /// `--server`: opens the rows and serves until it is told to stop.
@@ -201,10 +206,10 @@ priv fn own_document(api: str) -> str {
 }
 
 /// The commands of this service. They call the running server, and never open its rows. None: no such command.
-priv fn own(args: Vec<str>) -> Option<u8> needs { proxy.proxy.ProxyApi, proxy.proxy.ProxyRows, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault } {
+priv fn own(args: Vec<str>) -> Option<u8> needs { proxy.proxy.ProxyApi, proxy.proxy.ProxyRows, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { rpcbin.Fault } {
     if args == ["doors"] {
         for d in proxy.proxy.ProxyApi.domain_list()? {
-            let how = if !d.enabled { "off " } else if d.auth_mode == .None { "open" } else { "shut" }
+            let how = if !d.enabled { "off " } else if d.auth_mode == .None { "open" } else if d.auth_mode == .Passwd { "pass" } else { "shut" }
             command_line.say("${d.sid ?? ""}  $how  ${d.domain}${d.path_prefix ?? ""}  ->  ${word(d.target_type)} ${if d.target_type == .RouterUi { d.strip_prefix ?? word(d.rewrite ?? .Mount) } else { d.target.clone() }}")
         }
         return .Some(0)
@@ -213,6 +218,12 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { proxy.proxy.ProxyApi, proxy.pr
     if args[0] == "page" && (args.len() == 3 || args.len() == 4) {
         return .Some(made(proxy.proxy.DomainAdd { domain: args[1].clone(), target_type: .RouterUi, target: "hero_router/rpc.sock", strip_prefix: .Some("/local/${args[2]}/ui"), allowed_services: if args.len() == 4 { .Some(args[3].clone()) } else { .None } })?)
     }
+    if args[0] == "guard" && args.len() == 4 {
+        // First the login: a door that is there before it would only refuse, but a login that is wrong leaves no door.
+        if !keep_login(args[1], args[3])? { return .Some(1) }
+        return .Some(made(proxy.proxy.DomainAdd { domain: args[1].clone(), target_type: .RouterUi, target: "hero_router/rpc.sock", strip_prefix: .Some("/local/${args[2]}/ui"), auth_mode: .Some(.Passwd) })?)
+    }
+    if args[0] == "login" && args.len() == 3 { return .Some(if keep_login(args[1], args[2])? { 0 } else { 1 }) }
     if args[0] == "folder" && args.len() == 3 {
         let dir = std.sys.Fs.resolve(args[2]) catch { _ => { std.sys.Stdio.eprintln("there is no folder ${args[2]}"); return .Some(1) } }
         return .Some(made(proxy.proxy.DomainAdd { domain: args[1].clone(), target_type: .Dir, target: dir })?)
@@ -257,6 +268,21 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { proxy.proxy.ProxyApi, proxy.pr
     .None
 }
 
+/// Reads a password, and keeps the login without it.
+priv fn keep_login(door: str, user: str) -> bool needs { proxy.proxy.ProxyApi, std.sys.Stdio, std.sys.Random } fails { rpcbin.Fault } {
+    let given = std.sys.Stdio.read_all_bytes(4096) catch { _ => { std.sys.Stdio.eprintln("no password came in"); return false } }
+    let password = std.text.trim_matches(std.text.from_utf8_slice(given.view_of()) ?? "", "\n")
+    let salt = std.sys.Random.bytes(16) catch { _ => { std.sys.Stdio.eprintln("no random numbers"); return false } }
+    try {
+        let all = with_login(read_logins(proxy.proxy.ProxyApi.settings_get(LOGINS)?.value)?, door, user, password, std.enc.hex_str(salt))?
+        let _ = proxy.proxy.ProxyApi.settings_set(proxy.proxy.SettingsSet { key: LOGINS, value: write_logins(all) })?
+        true
+    } catch {
+        Wrong { why } => { std.sys.Stdio.eprintln(why); false },
+        rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+    }
+}
+
 priv fn made(a: proxy.proxy.DomainAdd) -> u8 needs { proxy.proxy.ProxyApi, std.sys.Stdio } fails { rpcbin.Fault } {
     let d = proxy.proxy.ProxyApi.domain_add(a)?
     command_line.say("${d.sid ?? ""}  ${d.domain}")
@@ -268,7 +294,7 @@ priv fn gone(was: bool) -> u8 needs { std.sys.Stdio } {
     if was { 0 } else { 1 }
 }
 
-priv fn call(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn call(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     try {
         let peer = command_line.connect(NAME)?
         defer { command_line.disconnect(peer) ?? () }

@@ -7,6 +7,7 @@
 | Who | May |
 |---|---|
 | a visitor | go through open doors, as a stranger |
+| who has the login of a door with a password | anything: for the router they are this Hero itself |
 | somebody who can call the service through the router | read doors, listeners, certificates and checks |
 | the machine itself, and the admins of the router | read settings, and change anything |
 
@@ -31,6 +32,9 @@ A visitor cannot change a door through a door: the proxy passes everybody on as 
 - **With `allowed_methods`, list only what everybody may do.**
 - **There is no limit on requests for each visitor**, and no list of addresses to keep out.
 - **The TLS is AWS-LC, and the code that connects Blood to it is not audited.** It is used by a listener with certificates and by a door to an `https` server, and not by plain doors or behind a gateway.
+
+- **A door with a password is as strong as that password.** Behind it are all services, a terminal too. The setting `logins` has a salted SHA-256 of it, which does not protect a short one from who can read the setting.
+- **`trusted_upstreams` is believed about the address, https and the name.** Name only a front that writes these itself.
 
 ## What it keeps
 

@@ -75,14 +75,16 @@ pub fn refresh() needs { Keeper, Floor, sql.Db, store.Place } fails { rpcbin.Fau
 
 pub fn world_now() -> World needs { Keeper, sql.Db, store.Place } fails { rpcbin.Fault } {
     let trusted: Vec<std.sys.IpAddr> = []
+    let logins: Vec<DoorLogin> = []
     for s in store.all<proxy.proxy.Setting>()? {
+        if s.key == LOGINS { logins = read_logins(s.value) catch { _ => [] } }
         if s.key != TRUSTED { continue }
         for one in s.value.split(",") { if read_ip(std.text.trim(one)) is .Some(ip) { trusted.push(plain_ip(ip)) } }
     }
-    World { doors: in_order(store.all<proxy.proxy.DomainRoute>()?), stopped: Keeper.stopped(), trusted, sockets: Keeper.sockets(), openrpc: Keeper.openrpc() }
+    World { doors: in_order(store.all<proxy.proxy.DomainRoute>()?), stopped: Keeper.stopped(), trusted, logins, sockets: Keeper.sockets(), openrpc: Keeper.openrpc() }
 }
 
-/// The one setting there is.
+/// Beside [[LOGINS]] the one setting there is.
 pub const TRUSTED: str = "trusted_upstreams"
 
 /// Sockets of the services of this Hero: name, path, and whether one answers there.

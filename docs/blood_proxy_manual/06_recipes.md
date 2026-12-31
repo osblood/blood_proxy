@@ -31,7 +31,18 @@ hproxy page tool.localhost my_tool
 
 The page, its files (WebAssembly too), its calls and its streams all go through this one door. It calls as a stranger, so it can do what the services allow strangers.
 
-**The Navigator in WebAssembly does not work through such a door yet.** `hero_router` gives the happs only to its own Hero and its admins, and behind the proxy nobody is one. Open it at the router: `http://127.0.0.1:<port of hero_router>/local/blood_navigator/ui/`.
+The Navigator in WebAssembly needs more than a stranger may have: see the next recipe.
+
+## The Navigator from anywhere, with a password
+
+```bash
+hproxy guard admin.example.com blood_navigator ann < password.txt     # the password from standard input
+hproxy login admin.example.com bob < other.txt                        # one more user, or another password
+```
+
+**Who has this login may do all that this Hero may: every service, its secrets, and a terminal.** Take a long password. It works over https only, a page of another site cannot use it, and an address with 20 wrong logins waits ten minutes.
+
+When another `hproxy` on the machine has port 443, give that one an `http` door to a listener of yours on 127.0.0.1, and yours the setting `trusted_upstreams` = `127.0.0.1`. Then yours knows the name that was asked for, the visitor's address, and that they came over https.
 
 ## One service on a public name
 

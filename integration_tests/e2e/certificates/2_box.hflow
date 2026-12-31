@@ -15,7 +15,7 @@ net = hero_system_sal.container.network_create(req={name=network, internal=true,
 
 here = repo + '/integration_tests/e2e/certificates/'
 pebble = ['pebble', 'ca.pem', 'cert.pem', 'key.pem'].map(p, p + '=' + repo + '/target/pebble/' + p)
-programs = ['hero_proc', 'hero_router'].map(p, p + '=' + bin + '/' + p) + pebble + ['hproxy=' + repo + '/target/hproxy', 'upstream.py=' + repo + '/integration_tests/e2e/both_proxies/upstream.py', 'box.sh=' + here + 'box.sh', 'try.py=' + here + 'try.py', 'pebble.json=' + here + 'pebble.json']
+programs = ['hproc', 'hrouter'].map(p, p + '=' + bin + '/' + p) + pebble + ['hproxy=' + repo + '/target/hproxy', 'upstream.py=' + repo + '/integration_tests/e2e/both_proxies/upstream.py', 'box.sh=' + here + 'box.sh', 'try.py=' + here + 'try.py', 'pebble.json=' + here + 'pebble.json']
 
 b = blood_proxy_e2e_box(box=box, image=image + ':' + tag, network=network, processors='0-15', programs=programs)
     after net

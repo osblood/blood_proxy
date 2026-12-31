@@ -16,9 +16,11 @@
 
 | What | Rust | Blood |
 |---|---|---|
-| default doors | brought up to date at each start with those of the program | made at the first start only |
+| `auth_mode` `passwd` | a sign-in of before: 403 | a door with a name and a password, for who runs this Hero |
+| `X-Forwarded-Host` of a trusted upstream | not looked at | the name that the visitor asked for |
+| default doors | brought up to date at each start with those of the app | made at the first start only |
 | the path in the URL of a door that also has `strip_prefix` | forgotten | goes before the rest, as without `strip_prefix` |
-| `socket` with a path that is not whole | below the folder where the program was started | below the sockets folder |
+| `socket` with a path that is not whole | below the folder where the app was started | below the sockets folder |
 | headers of one connection (`TE`, `Keep-Alive`, those named in `Connection`), and names with `_` | go on to the target | do not |
 | a message on a WebSocket that is too long | breaks the connection off | says why, and closes |
 | a range that makes no sense | 416 | the whole file, as the standard says |
@@ -29,6 +31,6 @@
 | proof for Let's Encrypt | on port 443 (TLS-ALPN-01) | on port 80 (HTTP-01): a listener there is needed too |
 | a renewal | by the library `rustls-acme` | when a third of the time is left |
 | a visitor who names no server in TLS | refused | gets the first certificate |
-| certificates of an `https` target | the roots in the program | the roots of the system |
+| certificates of an `https` target | the roots in the app | the roots of the system |
 
 **The TLS is AWS-LC, a library in C that is much used. The code of Blood that connects to it is new, and nobody has audited it.** That matters for a listener with certificates and for an `https` door. The way in from a gateway does not use it. Certificates were tested against Let's Encrypt staging; no production certificate was asked for yet.

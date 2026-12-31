@@ -22,7 +22,7 @@ You want it when something on your Hero needs a web address: the pages of a serv
 
 It has no users, sessions, cookies or sign-in. Who somebody is, the router says; what they may do, the service.
 
-It is a Hero service as any other: one program, its methods on one socket, and its screens inside the program.
+It is a Hero service as any other: one app, its methods on one socket, and its screens inside the app.
 
 ## How far it is
 

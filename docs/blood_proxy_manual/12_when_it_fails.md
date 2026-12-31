@@ -30,7 +30,7 @@ An answer that the proxy makes itself because a target fails has the header `X-H
 
 | Message | Means |
 |---|---|
-| `cannot listen on [::]:80` | the port is taken, or below 1024 and the program has no right to it: [A port below 1024](02_run.md#a-port-below-1024) |
+| `cannot listen on [::]:80` | the port is taken, or below 1024 and the app has no right to it: [A port below 1024](02_run.md#a-port-below-1024) |
 | `it does not start by itself` | the listener is there and not open. At the first start that is so when `hero_proxy` has the port |
 | `is a public name, and this door would give everybody every service` | name the service: [Public names](03_doors.md#public-names) |
 | `does not answer the domain http` | the service has no pages. `hproxy services` shows which have |

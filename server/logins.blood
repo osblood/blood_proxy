@@ -1,0 +1,101 @@
+/// A door with `auth_mode` `passwd`: who has its login gets what this Hero itself may see, so it is a door for its operator.
+/// The logins are in the setting `logins`, without the passwords. Nothing here opens or asks anything.
+namespace proxy
+
+/// `hash`: SHA-256 of `salt:user:password`, in hex.
+pub struct DoorLogin { pub door: str, pub user: str, pub salt: str, pub hash: str }
+
+/// The setting: a line of four words for each login, with commas between them.
+pub const LOGINS: str = "logins"
+
+/// So many wrong logins from one address, and it has to wait until this many seconds after the first of them.
+pub const MISSES: u64 = 20
+pub const MISSES_WITHIN: u64 = 600
+/// Addresses that are kept.
+pub const MISSERS: u64 = 10_000
+
+pub fn read_logins(text: str) -> Vec<DoorLogin> fails { Wrong } {
+    let out: Vec<DoorLogin> = []
+    for one in text.split(",") {
+        let t = std.text.trim(one)
+        if t.is_empty() { continue }
+        let w = [x.clone() for x in t.split(" ") if !x.is_empty()]
+        if w.len() != 4 || w[1].contains(":") || w[2].len() < 16 || w[3].len() != 64 || !std.enc.is_lower_hex(w[2]) || !std.enc.is_lower_hex(w[3]) {
+            return wrong("a login is 'door user salt hash', and is made with: hproxy login NAME USER")?
+        }
+        out.push(DoorLogin { door: door_name(w[0]), user: w[1].clone(), salt: w[2].clone(), hash: w[3].clone() })
+    }
+    out
+}
+
+pub fn write_logins(all: Vec<DoorLogin>) -> str { std.text.join(["${l.door} ${l.user} ${l.salt} ${l.hash}" for l in all], ",") }
+
+/// The logins with this one in place of what the user had at that door.
+pub fn with_login(all: Vec<DoorLogin>, door: str, user: str, password: str, salt: str) -> Vec<DoorLogin> fails { Wrong } {
+    if user.is_empty() || password.is_empty() { return wrong("a login needs a name and a password")? }
+    for b in std.bytes.of_str(user) { if b <= 32 || b >= 127 || b == 44 || b == 58 { return wrong("the name of a login has no space, ':' or ','")? } }
+    let name = door_name(door)
+    let out = [l.clone() for l in all if l.door != name || l.user != user]
+    out.push(DoorLogin { door: name, user: user.clone(), salt: salt.clone(), hash: hash_of(salt, std.bytes.of_str("$user:$password")) })
+    out
+}
+
+priv fn hash_of(salt: str, given: [u8]) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str("$salt:"))
+    h.update(given)
+    std.enc.hex_str(h.finish())
+}
+
+/// Whether the request carries a login of this door. The time it takes does not tell which part is wrong.
+pub fn may_enter(all: Vec<DoorLogin>, door: str, headers: Vec<Header>) -> bool {
+    let .Some(h) = header_of(headers, "authorization") else { return false }
+    if h.len() < 6 || !std.text.eq_ignore_ascii_case(h[0..h.floor_char_boundary(6)], "basic ") { return false }
+    let given = std.enc.base64_decode_vec(std.bytes.of_str(h[6..h.len()].trim()), .Standard) ?? []
+    let name = door_name(door)
+    let good = false
+    for l in all {
+        if l.door == name && std.crypto.ct_eq(std.bytes.of_str(hash_of(l.salt, given)), std.bytes.of_str(l.hash)) { good = true }
+    }
+    good
+}
+
+/// A browser sends the login by itself, also for a page of another site that calls here: that page must not act for the
+/// person who is logged in. What a person opens has no `Origin`.
+pub fn from_another_site(headers: Vec<Header>, host: str) -> bool {
+    let .Some(o) = header_of(headers, "origin") else { return false }
+    let .Some(.Tcp { host: there, .. }) = read_url(o) else { return true }
+    host_name(there) != host_name(host)
+}
+
+pub fn ask_login() -> Reply {
+    let r = plain(401, "Name and password, please")
+    r.headers.push(head("www-authenticate", "Basic realm=\"Hero\", charset=\"UTF-8\""))
+    r.headers.push(head("cache-control", "no-store"))
+    r
+}
+
+pub fn too_often() -> Reply {
+    let r = plain(429, "Too many wrong logins from your address. Try again in ten minutes.")
+    r.headers.push(head("retry-after", "$MISSES_WITHIN"))
+    r
+}
+
+/// Whose misses are counted together: one visitor has a whole /64 of IPv6.
+pub fn misser(ip: std.sys.IpAddr) -> str { match plain_ip(ip) { .V4(v) => "4 ${v.addr}", .V6(v) => "6 ${v.hi}" } }
+
+/// One more wrong login. When the list is full of recent ones it takes no new address.
+pub fn note_miss(mut all: Map<str, (u64, u64)>, who: str, second: u64) {
+    let (n, since) = all.lookup(who) ?? (0, second)
+    if second >= since + MISSES_WITHIN { n = 0; since = second }
+    if all.len() >= MISSERS && !all.contains(who) {
+        for k in all.keys() { if all.lookup(k) is .Some((_, s)) && second >= s + MISSES_WITHIN { let _ = all.remove(k) } }
+        if all.len() >= MISSERS { return }
+    }
+    all.insert(who.clone(), (n + 1, since))
+}
+
+pub fn must_wait(all: Map<str, (u64, u64)>, who: str, second: u64) -> bool {
+    let (n, since) = all.lookup(who) ?? (0, second)
+    n >= MISSES && second < since + MISSES_WITHIN
+}
