@@ -23,6 +23,16 @@ hproxy services                                    # which ones have pages (http
 hproxy open books.localhost blood_publisher
 ```
 
+## The page of a service, from the router
+
+```bash
+hproxy page tool.localhost my_tool
+```
+
+The page, its files (WebAssembly too), its calls and its streams all go through this one door. It calls as a stranger, so it can do what the services allow strangers.
+
+**The Navigator in WebAssembly does not work through such a door yet.** `hero_router` gives the happs only to its own Hero and its admins, and behind the proxy nobody is one. Open it at the router: `http://127.0.0.1:<port of hero_router>/local/blood_navigator/ui/`.
+
 ## One service on a public name
 
 The first door gives one service. The second closes all other names of `example.com`:

@@ -9,6 +9,8 @@ priv const ABOUT: str = "The web entrance of a Hero: gives names to services, an
 priv const OWN: str = "
   doors                       the names, and where each goes
   open NAME SERVICE           a door to a service that answers pages itself (the domain http)
+  page NAME SERVICE [ONLY]    a door to the page that the router has of a service (/local/SERVICE/ui), such as a
+                              program in WebAssembly. ONLY: the services it may call, as a,b; a public name needs it
   folder NAME DIR             a door to the files of a folder
   close SID                   take a door away
   listeners                   where visitors come in; * is open
@@ -208,6 +210,9 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { proxy.proxy.ProxyApi, proxy.pr
         return .Some(0)
     }
     if args[0] == "open" && args.len() == 3 { return .Some(made(proxy.proxy.DomainAdd { domain: args[1].clone(), target_type: .HttpRpc, target: args[2].clone() })?) }
+    if args[0] == "page" && (args.len() == 3 || args.len() == 4) {
+        return .Some(made(proxy.proxy.DomainAdd { domain: args[1].clone(), target_type: .RouterUi, target: "hero_router/rpc.sock", strip_prefix: .Some("/local/${args[2]}/ui"), allowed_services: if args.len() == 4 { .Some(args[3].clone()) } else { .None } })?)
+    }
     if args[0] == "folder" && args.len() == 3 {
         let dir = std.sys.Fs.resolve(args[2]) catch { _ => { std.sys.Stdio.eprintln("there is no folder ${args[2]}"); return .Some(1) } }
         return .Some(made(proxy.proxy.DomainAdd { domain: args[1].clone(), target_type: .Dir, target: dir })?)

@@ -40,6 +40,17 @@ door "{\"domain\":\"test-http.localhost\",\"target_type\":\"http\",\"target\":\"
 is "a web server" "$(status test-http /_ping)" 200
 door '{"domain":"test-api.localhost","target_type":"router_ui","target":"unix:hero_router/rpc.sock","rewrite":"api"}' >/dev/null
 is "a call through the router" "$(get test-api /hero_proc/api/system/rpc -d '{"jsonrpc":"2.0","id":1,"method":"ping","params":{}}' | jq .result)" true
+
+# The page of a service, with its files, its calls and its streams through one door. The Navigator, where it is installed.
+"$bin" page test-page.localhost blood_navigator >/dev/null
+is "a call of a page" "$(get test-page /local/hero_proc/api/system/rpc -d '{"jsonrpc":"2.0","id":1,"method":"ping","params":{}}' | jq .result)" true
+if page=$(ls -d "${PATH_VAR:-$HOME/hero/var}"/www/blood_navigator/ui/app-*/ 2>/dev/null | tail -1) && [ -n "$page" ]; then
+  is "a page" "$(get test-page / | grep -c '<base href="/">')" 1
+  is "its WebAssembly" "$(status test-page "/$(basename "$page")/surface.wasm") $(get test-page "/$(basename "$page")/surface.wasm" -o /dev/null -w '%{content_type}')" "200 application/wasm"
+  is "all of it" "$(get test-page "/$(basename "$page")/surface.wasm" | sha1sum)" "$(sha1sum < "$page/surface.wasm")"
+fi
+"$bin" page test-page.example.com blood_navigator >/dev/null 2>&1 && fail "a public name got a page that may call every service"
+
 closed=$(door '{"domain":"test-shut.localhost","target_type":"dir","target":"/","auth_mode":"deny"}')
 is "a closed door" "$(status test-shut /etc/hostname)" 404
 

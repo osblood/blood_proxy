@@ -1,6 +1,6 @@
 # Doors
 
-**A door is a name and what it leads to.** You make one with `hproxy open` or `hproxy folder`, in the Navigator, or with the method `domain_add` when it needs more.
+**A door is a name and what it leads to.** You make one with `hproxy open`, `hproxy page` or `hproxy folder`, in the Navigator, or with the method `domain_add` when it needs more.
 
 ## How a door is found
 

@@ -16,6 +16,7 @@ At the first start it makes 45 doors under `.localhost` (`code.localhost`, `api.
 |---|---|
 | `hproxy doors` | the names, and where each leads |
 | `hproxy open NAME SERVICE` | a door to a service that answers pages itself |
+| `hproxy page NAME SERVICE [ONLY]` | a door to the page that the router has of a service, such as a program in WebAssembly. `ONLY` names the services it may call, as `a,b`: a public name needs it |
 | `hproxy folder NAME DIR` | a door to the files of a folder |
 | `hproxy close SID` | takes a door away |
 | `hproxy listeners` | where visitors come in; `*` is open |
