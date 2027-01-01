@@ -6,7 +6,7 @@
 
 The services of a Hero listen on private sockets, where no browser can come. The proxy takes visitors from the web and brings each one to the right service. A name it knows is a **door**. A door is open, closed, or off.
 
-**The proxy knows nobody.** It has no users, passwords or sign-in, and tells every service that the visitor is a stranger. What a stranger may see is up to the service.
+**The proxy knows nobody.** It tells every service that the visitor is a stranger, and what a stranger may see is up to the service. There is one exception, which you make yourself: a door with a password (`hproxy guard`). Who has that password may do all that this Hero may.
 
 ## User
 

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="A visitor comes to hproxy, which finds the door for the name and passes the request on. The doors are in a SQLite file, the certificates in a folder">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="470" fill="#0a0a0a"/>
+<rect x="20" y="20" width="119" height="24" fill="#ff4258"/>
+<text x="28" y="37" font-size="14" fill="#0a0a0a" font-weight="600">FROM OUTSIDE</text>
+<rect x="350" y="20" width="93" height="24" fill="#ff4258"/>
+<text x="358" y="37" font-size="14" fill="#0a0a0a" font-weight="600">THE PROXY</text>
+<rect x="700" y="20" width="171" height="24" fill="#ff4258"/>
+<text x="708" y="37" font-size="14" fill="#0a0a0a" font-weight="600">WHERE A DOOR LEADS</text>
+<rect x="20" y="54" width="250" height="62" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="32" y="79" font-size="15" fill="#f4f1ee" font-weight="600">A visitor</text>
+<text x="32" y="102" font-size="13" fill="#c9c3bc">a browser, http or https</text>
+<rect x="20" y="136" width="250" height="62" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="32" y="161" font-size="15" fill="#f4f1ee" font-weight="600">Another Hero</text>
+<text x="32" y="184" font-size="13" fill="#c9c3bc">over Mycelium</text>
+<rect x="20" y="218" width="250" height="62" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="32" y="243" font-size="15" fill="#f4f1ee" font-weight="600">Let's Encrypt</text>
+<text x="32" y="266" font-size="13" fill="#c9c3bc">gives the certificates</text>
+<rect x="350" y="54" width="270" height="226" rx="6" fill="#161413" stroke="#ff4258" stroke-width="2"/>
+<text x="362" y="79" font-size="15" fill="#f4f1ee" font-weight="600">hproxy</text>
+<text x="362" y="102" font-size="13" fill="#c9c3bc">1 takes away what they say</text>
+<text x="362" y="122" font-size="13" fill="#c9c3bc">about who they are</text>
+<text x="362" y="142" font-size="13" fill="#c9c3bc">2 finds the door for the name</text>
+<text x="362" y="162" font-size="13" fill="#c9c3bc">3 says: this is a stranger</text>
+<text x="362" y="182" font-size="13" fill="#c9c3bc">4 passes the request on,</text>
+<text x="362" y="202" font-size="13" fill="#c9c3bc">and the answer back</text>
+<text x="362" y="222" font-size="13" fill="#c9c3bc"></text>
+<text x="362" y="242" font-size="13" fill="#c9c3bc">no door: 404</text>
+<polyline points="270,85 348,85" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="270,167 348,167" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="270,249 348,249" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<rect x="700" y="54" width="240" height="62" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="712" y="79" font-size="15" fill="#f4f1ee" font-weight="600">A service</text>
+<text x="712" y="102" font-size="13" fill="#c9c3bc">its pages, or its files</text>
+<polyline points="620,85 698,85" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="700" y="136" width="240" height="62" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="712" y="161" font-size="15" fill="#f4f1ee" font-weight="600">A folder, a web server</text>
+<text x="712" y="184" font-size="13" fill="#c9c3bc">here or elsewhere</text>
+<polyline points="620,167 698,167" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="700" y="218" width="240" height="62" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="712" y="243" font-size="15" fill="#f4f1ee" font-weight="600">Your router</text>
+<text x="712" y="266" font-size="13" fill="#c9c3bc">to any service you name</text>
+<polyline points="620,249 698,249" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="20" y="326" width="42" height="24" fill="#ff4258"/>
+<text x="28" y="343" font-size="14" fill="#0a0a0a" font-weight="600">YOU</text>
+<rect x="350" y="326" width="85" height="24" fill="#ff4258"/>
+<text x="358" y="343" font-size="14" fill="#0a0a0a" font-weight="600">ITS DATA</text>
+<rect x="20" y="360" width="250" height="82" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="32" y="385" font-size="15" fill="#f4f1ee" font-weight="600">You</text>
+<text x="32" y="408" font-size="13" fill="#c9c3bc">hproxy on the command line,</text>
+<text x="32" y="428" font-size="13" fill="#c9c3bc">or the Navigator</text>
+<polyline points="270,380 310,380 310,268 348,268" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="350" y="360" width="270" height="82" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="362" y="385" font-size="15" fill="#f4f1ee" font-weight="600">One SQLite file</text>
+<text x="362" y="408" font-size="13" fill="#c9c3bc">doors, addresses where it</text>
+<text x="362" y="428" font-size="13" fill="#c9c3bc">listens, settings</text>
+<rect x="700" y="360" width="240" height="82" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="712" y="385" font-size="15" fill="#f4f1ee" font-weight="600">A folder</text>
+<text x="712" y="408" font-size="13" fill="#c9c3bc">certificates and keys,</text>
+<text x="712" y="428" font-size="13" fill="#c9c3bc">only you can read them</text>
+<polyline points="485,280 485,358" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="600,280 600,310 820,310 820,358" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+</svg>
