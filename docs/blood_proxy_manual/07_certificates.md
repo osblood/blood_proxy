@@ -2,7 +2,7 @@
 
 **Open a listener with `--certificates`, and every public name gets a certificate of Let's Encrypt, renewed by itself.** There is nothing to configure for each name.
 
-> **Know this first.** This was tested against Let's Encrypt staging; no production certificate was asked for yet. The TLS is AWS-LC, a library in C that is much used, but the code of Blood that connects to it is new and not audited. For a site that matters, put a gateway with the certificate before the proxy: [recipe](06_recipes.md).
+> **Know this first.** This was tested against Let's Encrypt staging; this proxy did not ask for a production certificate yet. Our own sites use certificates that the Rust proxy asked for. The TLS is AWS-LC, a library in C that is much used, but the code of Blood that connects to it is new and not audited. For a site that matters, put a gateway with the certificate before the proxy: [recipe](06_recipes.md).
 
 <!-- mdbooklet:image width="100%" align="center" caption="How a public door name obtains and renews a Let's Encrypt certificate over HTTP-01" -->
 ![How a name gets its certificate](svg/03_certificate.svg)
