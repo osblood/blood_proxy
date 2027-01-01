@@ -1,6 +1,6 @@
 # Install and run
 
-**You build it from its repo, and it starts under `hero_proc`.** You need a Hero with `hero_proc` and `hero_router` running, and the repos `blood_proxy`, `blood_lib` and `blood_oschema` beside each other in `~/hero/code`. The first build also installs Blood 0.0.28 when it is not there.
+**You build it from its repo, and it starts under `hero_proc`.** You need a Hero with `hero_proc` and `hero_router` running, and the repos `blood_proxy`, `blood_lib` and `blood_oschema` beside each other in `~/hero/code`. The first build also installs Blood 0.0.29 when it is not there.
 
 ```bash
 make run              # build, install in ~/hero/bin, start under hero_proc

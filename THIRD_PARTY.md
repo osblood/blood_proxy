@@ -6,7 +6,7 @@ program `hproxy` does: the compiler puts parts of Blood in it. Who passes the pr
 ## Blood
 
 The standard library and the packages `brotli`, `bsqlite`, `html`, `http`, `schedule`, `sql`, `sql.sqlite`, `tls`,
-`tls.awslc` and `tls.io`, version 0.0.28, commit c3b7430d145ebedb7248e0b92a86780d14c8c211 (`package.lock`). Source:
+`tls.awslc` and `tls.io`, version 0.0.29, commit e81cbcb1b714fe58b5f7105029795fb684385674 (`package.lock`). Source:
 <https://github.com/anomalyco/blood>. TLS connections are made by AWS-LC, which is linked in: see below. The other
 cryptography is of these packages, written in Blood. No C code of SQLite is linked. From the system it uses the C library and `libm`.
 
