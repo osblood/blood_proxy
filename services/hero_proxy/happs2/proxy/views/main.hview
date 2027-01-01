@@ -60,6 +60,8 @@ let port = bound.map(l, l.address.split(":").last().orValue("80")).first().orVal
 let picked = all.filter(d, string(d.?sid.orValue("0000")) == open)
 let behind = fit.?value.orValue([])
 let off = stopped.?value.orValue([])
+# Only what was read can be changed: else an empty list would be saved over the real one.
+let settled = settings.?value.hasValue() && !settings.loading && !settings.?error.hasValue()
 let trusted = settings.?value.orValue([]).filter(s, s.key == "trusted_upstreams").map(s, s.value).first().orValue("")
 
 fn kind_name(k: string) -> string = k == "http_rpc" ? "Pages of a service" : k == "vfs" ? "Files of a service" : k == "dir" ? "Folder" : k == "redirect" ? "Redirect" : k == "mycelium" ? "Another Hero" : k == "router_ui" ? "Through the router" : k == "socket" ? "Socket" : "Web server"
@@ -307,9 +309,9 @@ Column gap=4 padding=5
         Card "What stands before this proxy"
             Column gap=2
                 Text "A gateway that holds the certificate says who the real visitor is. Only what comes from these addresses is believed; everybody else could make it up." tone=mut
-                KeyValue [["Believed", trusted == "" ? "Nobody" : trusted]]
+                KeyValue [["Believed", !settled ? "Not known yet" : trusted == "" ? "Nobody" : trusted]]
                 Row
-                    Button "Change"
+                    Button "Change" disabled=!settled
                         on click
                             set fronts = trusted
                             set changing = true
@@ -420,5 +422,5 @@ Column gap=4 padding=5
         slot actions
             Button "Cancel"
                 on click: set changing = false
-            Button "Save" tone=primary disabled=trust.running
+            Button "Save" tone=primary disabled=(!settled or trust.running)
                 on click: trust()

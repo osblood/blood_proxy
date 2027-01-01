@@ -5,7 +5,7 @@ CONTRACT = hero_proxy
 
 ##@ blood_proxy
 .PHONY: happ-check contract-ids
-happ-check: ## Check the screens against the service that runs here (first: make run)
+happ-check: ## Check the screens with hnav
 	@scripts/happ_check.sh
 contract-ids: gen ## Say which method ids differ from those of ../hero_proxy
 	@scripts/contract_ids.sh

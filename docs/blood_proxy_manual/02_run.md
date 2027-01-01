@@ -19,7 +19,7 @@ You can publish your first static site or service in five minutes using either t
 Open **Proxy** from the Navigator sidebar (under *Platform*), or launch the bundled happ directly against your running service:
 
 ```bash
-hnav --app services/hero_proxy/happs/proxy
+hnav --app services/hero_proxy/happs2/proxy
 ```
 
 The **Doors** tab lists every configured domain, its target, its kind (*Folder*, *Pages of a service*, *Files of a service*, *Web server*, *Redirect*, *Through the router*), its audience (*Everybody* or *This machine*), and its state (*Open*, *Closed*, or *Off*).
