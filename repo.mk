@@ -19,4 +19,4 @@ COMPAT_CMD = $(MAKE) --no-print-directory -C integration_tests/e2e both
 
 .PHONY: manual
 manual: ## Make ebook/ from docs/blood_proxy_manual, with the program hdocs
-	@hdocs build docs/blood_proxy_manual -f ebook --strict -o ebook
+	@hdocs build docs/blood_proxy_manual -f ebook --strict -o ebook --output-name proxy-manual

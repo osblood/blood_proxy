@@ -2,6 +2,8 @@
 
 **The proxy is the web entrance of a Hero.** The services of a Hero listen on private sockets, where no browser can come. `hproxy` takes visitors from the web, finds the door for the name they asked for, and passes the request on.
 
+> **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hproxy` is one of them.
+
 You want it when something on your Hero needs a web address: the pages of a service, a folder, a web server that you are making, or a service on the Hero of a friend.
 
 <!-- mdbooklet:image width="100%" align="center" caption="Proxy in Hero Navigator (hnav): browsing open and closed doors across static folders, Hero services, web servers, redirects, and router mounts" -->
