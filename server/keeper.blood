@@ -124,16 +124,40 @@ priv fn at_key(v: std.json.Value, key: str) -> Option<str> {
 
 /// What the router says of the overlay network. It has no error: that it is not there is an answer too.
 pub fn mycelium_now() -> proxy.proxy.MyceliumInfo needs { std.os.Libc, Behind, Line, std.sys.Net } {
-    let none = proxy.proxy.MyceliumInfo { available: false }
-    let .Some(h) = ask_router("POST", "/api/mycelium/rpc", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"node_status\",\"params\":{}}", 5000) else {
-        none.error = .Some("hero_router does not answer")
-        return none
+    let .Some(h) = ask_router_as_hero("POST", "/api/mycelium/rpc", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"node_status\",\"params\":{}}", 5000) else {
+        return no_mycelium("hero_router does not answer")
     }
-    let v = std.json.Value.parse(h.body) catch { _ => { none.error = .Some("hero_router gave no answer that can be read"); return none } }
-    let .Some(r) = v.get_first_view("result") else { none.error = .Some("Mycelium does not run"); return none }
+    read_mycelium(h.body)
+}
+
+priv fn no_mycelium(why: str) -> proxy.proxy.MyceliumInfo { proxy.proxy.MyceliumInfo { available: false, error: .Some(why.clone()) } }
+
+/// A refusal is not the same as a network that is off, so it is told as it is.
+priv fn read_mycelium(body: str) -> proxy.proxy.MyceliumInfo {
+    let v = std.json.Value.parse(body) catch { _ => return no_mycelium("hero_router gave no answer that can be read") }
+    let .Some(r) = v.get_first_view("result") else {
+        let why = if v.get_first_view("error") is .Some(e) { at_key(e, "message") ?? "no reason" } else { "no reason" }
+        return no_mycelium("hero_router does not say: $why")
+    }
+    if r.get_first_view("enabled") is .Some(on) && on is .Bool { value } && !value { return no_mycelium("Mycelium does not run") }
     let ipv6 = at_key(r, "node_ip")
-    if ipv6 is .None { none.error = .Some("Mycelium has no address"); return none }
+    if ipv6 is .None { return no_mycelium("Mycelium has no address") }
     proxy.proxy.MyceliumInfo { available: true, ipv6, subnet: at_key(r, "node_subnet"), node_pubkey: at_key(r, "node_pubkey") }
+}
+
+test "Mycelium: there, off, and refused are three answers" {
+    let there = read_mycelium("{\"result\":{\"enabled\":true,\"node_ip\":\"422::1\",\"node_subnet\":\"422::/64\",\"node_pubkey\":\"ab\"}}")
+    assert there.available && there.ipv6 == .Some("422::1") && there.subnet == .Some("422::/64") && there.node_pubkey == .Some("ab") && there.error is .None
+    assert read_mycelium("{\"result\":{\"enabled\":false}}").error == .Some("Mycelium does not run")
+    assert read_mycelium("{\"result\":{\"enabled\":true}}").error == .Some("Mycelium has no address")
+    assert read_mycelium("{\"error\":{\"code\":-32054,\"message\":\"only for admins\"}}").error == .Some("hero_router does not say: only for admins")
+    assert !read_mycelium("nothing").available
+}
+
+test "only a question for a visitor says that it is one" {
+    let visitor = std.text.from_utf8(router_request("GET", "/health", "").view_of().to_vec()) ?? ""
+    let hero = std.text.from_utf8(request_of("GET", "/health", "", false).view_of().to_vec()) ?? ""
+    assert visitor.contains("x-hero-person: \r\n") && hero.contains("host: localhost") && !hero.contains("x-hero-person")
 }
 
 test "addresses of listeners" {

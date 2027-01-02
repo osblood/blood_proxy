@@ -56,11 +56,20 @@ pub struct Heard { pub status: u16, pub headers: Vec<Header>, pub body: str }
 
 /// One request to the router. None: it does not answer.
 pub fn ask_router(method: str, path: str, body: str, within: i64) -> Option<Heard> needs { std.os.Libc, Behind, Line, std.sys.Net } {
+    heard_of(router_request(method, path, body), method, within)
+}
+
+/// The same as this Hero itself, for what the router does not tell visitors. Only for answers that go to an admin.
+pub fn ask_router_as_hero(method: str, path: str, body: str, within: i64) -> Option<Heard> needs { std.os.Libc, Behind, Line, std.sys.Net } {
+    heard_of(request_of(method, path, body, false), method, within)
+}
+
+priv fn heard_of(request: std.bytes.Bytes, method: str, within: i64) -> Option<Heard> needs { std.os.Libc, Behind, Line, std.sys.Net } {
     let fd = open_unix(Behind.json_socket()) catch { _ => return .None }
     let raw = std.os.into_raw(move fd)
     defer close(raw)
     let _ = Line.patience(raw, within)
-    if !tell(raw, router_request(method, path, body)) { return .None }
+    if !tell(raw, request) { return .None }
     let (rx, out) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
     let a = wait_answer(raw, mut rx)
     let .Some(a) = a else { return .None }
@@ -76,9 +85,13 @@ pub fn ask_router(method: str, path: str, body: str, within: i64) -> Option<Hear
 
 priv const MOST_ANSWER: u64 = 67_108_864
 
-pub fn router_request(method: str, path: str, body: str) -> std.bytes.Bytes {
+/// For a visitor: an empty person, which the router takes for somebody from the web.
+pub fn router_request(method: str, path: str, body: str) -> std.bytes.Bytes { request_of(method, path, body, true) }
+
+pub fn request_of(method: str, path: str, body: str, visitor: bool) -> std.bytes.Bytes {
     let tx = std.bytes.Bytes.new()
-    tx.push_str("$method $path HTTP/1.1\r\nhost: localhost\r\nx-hero-person: \r\nconnection: close\r\n")
+    tx.push_str("$method $path HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n")
+    if visitor { tx.push_str("x-hero-person: \r\n") }
     if method == "POST" { tx.push_str("content-type: application/json\r\ncontent-length: ${body.len()}\r\n") }
     tx.push_str("\r\n")
     tx.push_str(body)
