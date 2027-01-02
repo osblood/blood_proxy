@@ -1,0 +1,33 @@
+# What is in this repo. hlab has the rules: `hlab make` lists what it can do here.
+# blood_proxy: the contract is that of hero_proxy, the service has a name of its own.
+# The program is hproxy. The service keeps the name blood_proxy.
+
+[[program]]
+name = "hproxy"
+dir = "server"
+
+[[task]]
+name = "happ-check"
+line = "Check the screens with hnav"
+run = [["scripts/happ_check.sh"]]
+
+[[task]]
+name = "contract-ids"
+line = "Say which method ids differ from those of ../hero_proxy"
+after = ["gen"]
+run = [["scripts/contract_ids.sh"]]
+
+[[task]]
+name = "vfs"
+line = "Make lib/vfs again from the contract that every service with files has"
+run = [["scripts/vfs.sh"]]
+
+[[task]]
+name = "manual"
+line = "Make ebook/ from docs/blood_proxy_manual, with the program hdocs"
+run = [["hdocs", "build", "docs/blood_proxy_manual", "-f", "ebook", "--strict", "-o", "ebook", "--output-name", "proxy-manual"]]
+
+[[task]]
+name = "test-compat"
+line = "Blood and Rust: the same answers"
+run = [["make", "--no-print-directory", "-C", "integration_tests/e2e", "both"]]
