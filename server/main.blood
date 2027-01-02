@@ -55,6 +55,7 @@ priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler
         out
     }
     fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } { rpcbin.no_stream()? }
+    fn rest() -> rpcbin.Resting { rpcbin.Resting { stay_up: "front door for the web" } }
 }
 
 /// The one domain, with the layers that do its work: `Rows.Stored` is made by `oschema`, `Api.Live` is ours.
